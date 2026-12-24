@@ -1,0 +1,72 @@
+
+# ==========================================
+# BOOKLOOP — DEVELOPMENT COMMANDS
+# ==========================================
+
+# Environment
+pyenv local 3.13.15
+python --version
+
+# Sync dependencies
+uv sync
+
+# Add dependencies
+uv add mlflow
+uv add --dev pytest httpx
+
+# Run tests
+uv run pytest -v
+
+# Run only recommender tests
+uv run pytest tests/test_hybrid.py -v
+
+# Run only API tests
+uv run pytest tests/test_api.py -v
+
+# Start FastAPI
+uv run uvicorn bookloop.api.main:app --reload
+
+# FastAPI documentation
+# http://127.0.0.1:8000/docs
+
+# Start MLflow UI
+uv run mlflow ui \
+    --backend-store-uri sqlite:///tracking/mlflow.db \
+    --host 127.0.0.1 \
+    --port 5000
+
+# MLflow UI
+# http://127.0.0.1:5000
+
+# Check MLflow version
+uv run python -c "import mlflow; print(mlflow.__version__)"
+
+# Check installed packages
+uv pip list
+
+# ==========================================
+# ZENML — UPCOMING PIPELINE SETUP
+# ==========================================
+
+# Install ZenML
+uv add zenml
+
+# Install MLflow integration
+uv run zenml integration install mlflow -y
+
+# Initialize ZenML in the project
+uv run zenml init
+
+# Check ZenML version
+uv run zenml version
+
+# Inspect ZenML configuration
+uv run zenml stack list
+
+
+uv add "zenml[local]==0.100.0"
+
+
+# Run ZenML 
+
+uv zenml login --local

@@ -3,18 +3,27 @@ name = "bookloop"
 version = "0.1.0"
 description = "A hybrid book recommendation system using collaborative filtering and content-based filtering."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [
     { name = "Rafay Ahmad Raza", email = "rafayahmadraza@gmail.com" }
 ]
 dependencies = [
     "fastapi>=0.115",
+    "mlflow>=3.18.2",
     "numpy>=2.2.6",
     "pandas>=2.3.3",
     "scipy>=1.15.3",
+    "sqlalchemy-utils>=0.43.0",
     "uvicorn>=0.34",
+    "zenml[local]==0.100.0",
 ]
 
 [build-system]
 requires = ["uv_build>=0.12.19,<0.13.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+]
