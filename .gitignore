@@ -1,6 +1,3 @@
-cd ~/Projects/bookloop
-
-cat > .gitignore <<'EOF'
 # Python
 __pycache__/
 *.py[cod]

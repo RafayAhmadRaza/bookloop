@@ -12,10 +12,12 @@ dependencies = [
     "mlflow>=3.18.2",
     "numpy>=2.2.6",
     "pandas>=2.3.3",
+    "requests>=2.34.2",
+    "scikit-learn>=1.9.1",
     "scipy>=1.15.3",
     "sqlalchemy-utils>=0.43.0",
     "uvicorn>=0.34",
-    "zenml[local]==0.100.0",
+    "zenml[local,server]==0.100.0",
 ]
 
 [build-system]
