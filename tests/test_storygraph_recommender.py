@@ -6,8 +6,8 @@ from scipy.sparse import csr_matrix
 from bookloop.recommenders.storygraph import (
     StoryGraphProfile,
     _diversify_recommendations,
+    _is_collection_title,
 )
-
 
 class FakeRecommender:
     def __init__(self):
@@ -167,3 +167,64 @@ def test_diversification_relaxes_limits_to_fill_top_n():
         "Book 2 (Same Series, #2)",
         "Book 3 (Same Series, #3)",
     ]
+
+def test_diversification_counts_all_credited_authors():
+    results = pd.DataFrame([
+        {
+            "title": "Book A",
+            "authors": "Author One, J.K. Rowling",
+            "score": 0.9,
+        },
+        {
+            "title": "Book B",
+            "authors": "Author Two, J.K. Rowling",
+            "score": 0.8,
+        },
+        {
+            "title": "Book C",
+            "authors": "J.K. Rowling",
+            "score": 0.7,
+        },
+        {
+            "title": "Book D",
+            "authors": "Author Four",
+            "score": 0.6,
+        },
+    ])
+
+    selected = _diversify_recommendations(results, top_n=3)
+
+    assert selected["title"].tolist() == [
+        "Book A",
+        "Book B",
+        "Book D",
+    ]
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Harry Potter Boxed Set",
+        "Harry Potter Boxset (Harry Potter, #1-7)",
+        "Harry Potter Collection (Harry Potter, #1-6)",
+        "The Complete Series Omnibus",
+        "Books 1-5 Collection",
+    ],
+)
+def test_identifies_book_collections(title):
+    assert _is_collection_title(title)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "The Golden Compass (His Dark Materials, #1)",
+        "Howl's Moving Castle",
+        "A Wrinkle in Time",
+        "The Hobbit",
+    ],
+)
+def test_preserves_individual_books(title):
+    assert not _is_collection_title(title)
+
+    

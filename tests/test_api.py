@@ -36,6 +36,7 @@ def test_health_endpoint(client):
     assert data["status"] == "healthy"
     assert data["recommender_loaded"] is True
     assert data["goodbooks_v2_loaded"] is True
+    assert data["storygraph_profile_loaded"] is True
 
 
 
@@ -187,6 +188,93 @@ def test_cold_start_handles_missing_metadata(client, monkeypatch):
     response = client.post(
         "/recommendations/cold-start",
         json={"preferences": ["fantasy"]},
+    )
+
+    assert response.status_code == 200
+
+    book = response.json()["recommendations"][0]
+
+    assert book["title"] == "Test Book"
+    assert book["average_rating"] is None
+
+def test_storygraph_endpoint(client):
+    response = client.post(
+        "/recommendations/storygraph",
+        json={},
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["count"] == 10
+    assert len(data["recommendations"]) == 10
+
+    first_book = data["recommendations"][0]
+
+    assert "title" in first_book
+    assert "authors" in first_book
+    assert "score" in first_book
+
+
+def test_storygraph_custom_top_n(client):
+    response = client.post(
+        "/recommendations/storygraph",
+        json={"top_n": 5},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["count"] == 5
+
+
+@pytest.mark.parametrize("top_n", [0, -1, 101])
+def test_storygraph_invalid_top_n(client, top_n):
+    response = client.post(
+        "/recommendations/storygraph",
+        json={"top_n": top_n},
+    )
+
+    assert response.status_code == 422
+
+
+def test_storygraph_unavailable_profile(client, monkeypatch):
+    monkeypatch.setattr(
+        app.state,
+        "storygraph_profile",
+        None,
+        raising=False,
+    )
+
+    response = client.post(
+        "/recommendations/storygraph",
+        json={},
+    )
+
+    assert response.status_code == 503
+
+
+def test_storygraph_handles_missing_metadata(client, monkeypatch):
+    class FakeProfile:
+        def recommend(self, top_n):
+            return pd.DataFrame([
+                {
+                    "title": "Test Book",
+                    "authors": "Test Author",
+                    "average_rating": float("nan"),
+                    "score": 0.95,
+                }
+            ])
+
+    monkeypatch.setattr(
+        app.state,
+        "storygraph_profile",
+        FakeProfile(),
+        raising=False,
+    )
+
+    response = client.post(
+        "/recommendations/storygraph",
+        json={},
     )
 
     assert response.status_code == 200

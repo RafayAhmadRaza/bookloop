@@ -1,11 +1,15 @@
 
 from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pandas as pd
 
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from bookloop.recommenders import HybridRecommender
 from bookloop.recommenders.goodbooks_v2 import GoodbooksV2Recommender
+from bookloop.recommenders.storygraph import StoryGraphProfile
 
 
 @asynccontextmanager
@@ -13,11 +17,25 @@ async def lifespan(app: FastAPI):
     """Load both recommenders once when the API starts."""
     app.state.recommender = HybridRecommender()
     app.state.goodbooks_v2 = GoodbooksV2Recommender()
+    app.state.storygraph_profile = None
+
+    mapping_path = Path("artifacts/storygraph/book_mapping.csv")
+
+    if mapping_path.is_file():
+        try:
+            mapping = pd.read_csv(mapping_path)
+            app.state.storygraph_profile = StoryGraphProfile(
+                app.state.goodbooks_v2,
+                mapping,
+            )
+        except (OSError, ValueError, pd.errors.ParserError):
+            app.state.storygraph_profile = None
 
     yield
 
     app.state.recommender = None
     app.state.goodbooks_v2 = None
+    app.state.storygraph_profile = None
 
 
 app = FastAPI(
@@ -30,6 +48,11 @@ app = FastAPI(
 
 class ColdStartRequest(BaseModel):
     preferences: list[str] = Field(min_length=1)
+    top_n: int = Field(default=10, ge=1, le=100)
+
+
+
+class StoryGraphRequest(BaseModel):
     top_n: int = Field(default=10, ge=1, le=100)
 
 
@@ -46,6 +69,7 @@ def root():
 def health():
     recommender = getattr(app.state, "recommender", None)
     goodbooks_v2 = getattr(app.state, "goodbooks_v2", None)
+    storygraph_profile = getattr(app.state, "storygraph_profile", None)
 
     return {
         "status": (
@@ -55,6 +79,7 @@ def health():
         ),
         "recommender_loaded": recommender is not None,
         "goodbooks_v2_loaded": goodbooks_v2 is not None,
+        "storygraph_profile_loaded": storygraph_profile is not None,
     }
 
 
@@ -112,6 +137,34 @@ def get_cold_start_recommendations(request: ColdStartRequest):
             "recommendations": results.astype(object).where(
     results.notna(), None
 ).to_dict(orient="records"),
+        }
+
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
+
+
+@app.post("/recommendations/storygraph")
+def get_storygraph_recommendations(request: StoryGraphRequest):
+    profile = getattr(app.state, "storygraph_profile", None)
+
+    if profile is None:
+        raise HTTPException(
+            status_code=503,
+            detail="StoryGraph profile is not available.",
+        )
+
+    try:
+        results = profile.recommend(top_n=request.top_n)
+
+        return {
+            "count": len(results),
+            "recommendations": results.astype(object).where(
+                results.notna(), None
+            ).to_dict(orient="records"),
         }
 
     except ValueError as exc:

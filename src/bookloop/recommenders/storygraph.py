@@ -24,6 +24,41 @@ def _book_id(value: object) -> str | None:
     return str(value).strip()
 
 
+def _credited_authors(value: object) -> set[str]:
+    """Return all credited authors in a Goodbooks author field."""
+    if pd.isna(value):
+        return set()
+
+    return {
+        author.strip().casefold()
+        for author in str(value).split(",")
+        if author.strip()
+    }
+
+
+def _is_collection_title(title: object) -> bool:
+    """Identify boxed sets and multi-book collection editions."""
+    if pd.isna(title):
+        return False
+
+    title = str(title)
+
+    collection_terms = re.search(
+        r"\b(?:boxed\s*set|box\s*set|boxset|omnibus|collection)\b",
+        title,
+        flags=re.IGNORECASE,
+    )
+
+    multi_book_range = re.search(
+        r"(?:#\s*\d+\s*[-–]\s*\d+|"
+        r"\bbooks?\s+\d+\s*[-–]\s*\d+)",
+        title,
+        flags=re.IGNORECASE,
+    )
+
+    return bool(collection_terms or multi_book_range)
+
+
 def _diversify_recommendations(
     results: pd.DataFrame,
     top_n: int,
@@ -38,11 +73,7 @@ def _diversify_recommendations(
         series_counts = defaultdict(int)
 
         for index, row in results.iterrows():
-            authors = str(row.get("authors", "")).strip()
-            author = authors.split(",")[0].strip().casefold()
-            if not author or author == "nan":
-                author = None
-
+            authors = _credited_authors(row.get("authors", ""))
             title = str(row.get("title", ""))
             match = re.search(
                 r"\(([^()]*),\s*#\s*\d+[^()]*\)\s*$",
@@ -50,8 +81,8 @@ def _diversify_recommendations(
             )
             series = match.group(1).strip().casefold() if match else None
 
-            if author_cap is not None and author:
-                if author_counts[author] >= author_cap:
+            if author_cap is not None:
+                if any(author_counts[author] >= author_cap for author in authors):
                     continue
 
             if series_cap is not None and series:
@@ -60,7 +91,7 @@ def _diversify_recommendations(
 
             selected.append(index)
 
-            if author:
+            for author in authors:
                 author_counts[author] += 1
             if series:
                 series_counts[series] += 1
@@ -251,9 +282,14 @@ class StoryGraphProfile:
         candidate_indices = np.asarray([
             index
             for index in candidate_indices
-            if normalize_title(
-                self.recommender.books.iloc[index]["title"]
-            ) not in self.excluded_titles
+            if (
+                normalize_title(
+                    self.recommender.books.iloc[index]["title"]
+                ) not in self.excluded_titles
+                and not _is_collection_title(
+                    self.recommender.books.iloc[index]["title"]
+                )
+            )
         ], dtype=int)
 
         if len(candidate_indices) == 0:
