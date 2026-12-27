@@ -9,11 +9,23 @@ import pandas as pd
 
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def client():
     with TestClient(app) as test_client:
         yield test_client
 
+@pytest.fixture(autouse=True)
+def restore_app_state(client):
+    original_state = {
+        "recommender": app.state.recommender,
+        "goodbooks_v2": app.state.goodbooks_v2,
+        "storygraph_profile": app.state.storygraph_profile,
+    }
+
+    yield
+
+    for key, value in original_state.items():
+        setattr(app.state, key, value)
 
 def test_root_endpoint(client):
     response = client.get("/")
