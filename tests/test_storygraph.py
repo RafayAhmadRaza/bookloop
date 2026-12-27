@@ -138,3 +138,35 @@ def test_storygraph_matching(tmp_path):
     assert output_path.exists()
     saved = pd.read_csv(output_path)
     assert len(saved) == 5
+
+
+def test_storygraph_matching_from_dataframes():
+    from bookloop.data.storygraph import match_storygraph_data
+
+    storygraph = pd.DataFrame([
+        {
+            "Title": "Unique Title",
+            "Authors": "Author One",
+            "ISBN/UID": None,
+            "Read Status": "read",
+            "Star Rating": 5.0,
+        }
+    ])
+
+    goodbooks = pd.DataFrame([
+        {
+            "book_id": 1,
+            "title": "Unique Title",
+            "original_title": None,
+            "authors": "Author One",
+            "isbn": None,
+            "isbn13": None,
+        }
+    ])
+
+    result = match_storygraph_data(storygraph, goodbooks)
+
+    assert len(result) == 1
+    assert result.iloc[0]["match_status"] == "matched"
+    assert result.iloc[0]["goodbooks_book_id"] == 1
+    assert result.iloc[0]["match_method"] == "title"

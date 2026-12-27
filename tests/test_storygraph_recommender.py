@@ -227,4 +227,3 @@ def test_identifies_book_collections(title):
 def test_preserves_individual_books(title):
     assert not _is_collection_title(title)
 
-    

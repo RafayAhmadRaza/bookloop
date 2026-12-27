@@ -1,15 +1,19 @@
 
 from contextlib import asynccontextmanager
+import io
 from pathlib import Path
 
 import pandas as pd
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, UploadFile, File
 from pydantic import BaseModel, Field
 
 from bookloop.recommenders import HybridRecommender
 from bookloop.recommenders.goodbooks_v2 import GoodbooksV2Recommender
 from bookloop.recommenders.storygraph import StoryGraphProfile
+from bookloop.data.storygraph import match_storygraph_data
+
+
 
 
 @asynccontextmanager
@@ -172,3 +176,100 @@ def get_storygraph_recommendations(request: StoryGraphRequest):
             status_code=422,
             detail=str(exc),
         ) from exc
+
+MAX_STORYGRAPH_UPLOAD_SIZE = 5 * 1024 * 1024
+
+
+@app.post("/recommendations/storygraph/upload")
+async def upload_storygraph_recommendations(
+    file: UploadFile = File(...),
+    top_n: int = Query(default=10, ge=1, le=100),
+):
+    recommender = getattr(app.state, "goodbooks_v2", None)
+
+    if recommender is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Cold-start recommender is not available.",
+        )
+
+    try:
+        contents = await file.read(MAX_STORYGRAPH_UPLOAD_SIZE + 1)
+
+        if not contents:
+            raise HTTPException(
+                status_code=422,
+                detail="The uploaded CSV is empty.",
+            )
+
+        if len(contents) > MAX_STORYGRAPH_UPLOAD_SIZE:
+            raise HTTPException(
+                status_code=413,
+                detail="CSV upload exceeds the 5 MB limit.",
+            )
+
+        storygraph = pd.read_csv(io.BytesIO(contents))
+
+        if storygraph.empty:
+            raise HTTPException(
+                status_code=422,
+                detail="The uploaded CSV contains no book records.",
+            )
+
+        mapping = match_storygraph_data(
+            storygraph=storygraph,
+            goodbooks=recommender.books,
+        )
+
+        profile = StoryGraphProfile(recommender, mapping)
+        results = profile.recommend(top_n=top_n)
+
+        matched_count = int(mapping["goodbooks_book_id"].notna().sum())
+
+        match_status_counts = {
+            str(key): int(value)
+            for key, value in mapping["match_status"]
+            .fillna("unmatched")
+            .value_counts()
+            .items()
+        }
+
+        match_method_counts = {
+            str(key): int(value)
+            for key, value in mapping.loc[
+                mapping["goodbooks_book_id"].notna(),
+                "match_method",
+            ].fillna("unknown").value_counts().items()
+        }
+
+        return {
+            "upload": {
+                "filename": file.filename,
+                "total_books": len(mapping),
+                "matched_books": matched_count,
+                "unmatched_books": len(mapping) - matched_count,
+                "match_status_counts": match_status_counts,
+                "match_method_counts": match_method_counts,
+            },
+            "count": len(results),
+            "recommendations": results.astype(object).where(
+                results.notna(), None
+            ).to_dict(orient="records"),
+        }
+
+    except HTTPException:
+        raise
+
+    except (
+        pd.errors.ParserError,
+        pd.errors.EmptyDataError,
+        UnicodeDecodeError,
+        ValueError,
+    ) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
+    finally:
+        await file.close()

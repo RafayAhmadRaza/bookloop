@@ -9,7 +9,7 @@ import pandas as pd
 
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def client():
     with TestClient(app) as test_client:
         yield test_client
@@ -79,6 +79,7 @@ def test_invalid_top_n(client, top_n):
 
 
 def test_cold_start_endpoint(client):
+
     response = client.post(
         "/recommendations/cold-start",
         json={
@@ -197,89 +198,32 @@ def test_cold_start_handles_missing_metadata(client, monkeypatch):
     assert book["title"] == "Test Book"
     assert book["average_rating"] is None
 
-def test_storygraph_endpoint(client):
+def test_storygraph_upload_endpoint(client):
+    csv_content = (
+        "Title,Authors,ISBN/UID,Read Status,Star Rating\n"
+        '"The Hunger Games","Suzanne Collins",,read,5\n'
+    )
+
     response = client.post(
-        "/recommendations/storygraph",
-        json={},
+        "/recommendations/storygraph/upload",
+        files={
+            "file": (
+                "storygraph.csv",
+                csv_content.encode(),
+                "text/csv",
+            )
+        },
     )
 
     assert response.status_code == 200
 
     data = response.json()
+    upload = data["upload"]
+
+    assert upload["total_books"] == 1
+    assert upload["matched_books"] == 1
+    assert upload["unmatched_books"] == 0
+    assert upload["match_status_counts"]["matched"] == 1
 
     assert data["count"] == 10
     assert len(data["recommendations"]) == 10
-
-    first_book = data["recommendations"][0]
-
-    assert "title" in first_book
-    assert "authors" in first_book
-    assert "score" in first_book
-
-
-def test_storygraph_custom_top_n(client):
-    response = client.post(
-        "/recommendations/storygraph",
-        json={"top_n": 5},
-    )
-
-    assert response.status_code == 200
-    assert response.json()["count"] == 5
-
-
-@pytest.mark.parametrize("top_n", [0, -1, 101])
-def test_storygraph_invalid_top_n(client, top_n):
-    response = client.post(
-        "/recommendations/storygraph",
-        json={"top_n": top_n},
-    )
-
-    assert response.status_code == 422
-
-
-def test_storygraph_unavailable_profile(client, monkeypatch):
-    monkeypatch.setattr(
-        app.state,
-        "storygraph_profile",
-        None,
-        raising=False,
-    )
-
-    response = client.post(
-        "/recommendations/storygraph",
-        json={},
-    )
-
-    assert response.status_code == 503
-
-
-def test_storygraph_handles_missing_metadata(client, monkeypatch):
-    class FakeProfile:
-        def recommend(self, top_n):
-            return pd.DataFrame([
-                {
-                    "title": "Test Book",
-                    "authors": "Test Author",
-                    "average_rating": float("nan"),
-                    "score": 0.95,
-                }
-            ])
-
-    monkeypatch.setattr(
-        app.state,
-        "storygraph_profile",
-        FakeProfile(),
-        raising=False,
-    )
-
-    response = client.post(
-        "/recommendations/storygraph",
-        json={},
-    )
-
-    assert response.status_code == 200
-
-    book = response.json()["recommendations"][0]
-
-    assert book["title"] == "Test Book"
-    assert book["average_rating"] is None

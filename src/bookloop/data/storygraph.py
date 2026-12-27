@@ -122,24 +122,17 @@ def _build_indexes(goodbooks: pd.DataFrame):
     return isbn_index, title_index
 
 
-def match_storygraph(
-    storygraph_path: str | Path,
-    goodbooks_path: str | Path,
-    output_path: str | Path | None = None,
+def match_storygraph_data(
+    storygraph: pd.DataFrame,
+    goodbooks: pd.DataFrame,
 ) -> pd.DataFrame:
-    """Match StoryGraph entries to Goodbooks records.
+    """Match in-memory StoryGraph data against Goodbooks metadata.
 
     All StoryGraph rows are preserved. Ambiguous and unmatched entries
     remain visible in the returned mapping.
     """
-    storygraph = pd.read_csv(
-        storygraph_path,
-        dtype={"ISBN/UID": "string"},
-    )
-    goodbooks = pd.read_csv(
-        goodbooks_path,
-        dtype={"isbn": "string", "isbn13": "string"},
-    )
+    storygraph = storygraph.copy()
+    goodbooks = goodbooks.copy()
 
     required_sg = {"Title", "Authors", "ISBN/UID"}
     required_gb = {"book_id", "title", "authors", "isbn", "isbn13"}
@@ -156,6 +149,7 @@ def match_storygraph(
         raise ValueError("Goodbooks metadata contains duplicate book_id values.")
 
     isbn_index, title_index = _build_indexes(goodbooks)
+    goodbooks["book_id"] = goodbooks["book_id"].astype(int)
     books_by_id = goodbooks.set_index("book_id")
 
     overrides = {
@@ -245,6 +239,29 @@ def match_storygraph(
         })
 
     mapping = pd.DataFrame(records)
+
+    return mapping
+
+
+def match_storygraph(
+    storygraph_path: str | Path,
+    goodbooks_path: str | Path,
+    output_path: str | Path | None = None,
+) -> pd.DataFrame:
+    """Match StoryGraph and Goodbooks CSV files.
+
+    Optionally save the resulting mapping to disk.
+    """
+    storygraph = pd.read_csv(
+        storygraph_path,
+        dtype={"ISBN/UID": "string"},
+    )
+    goodbooks = pd.read_csv(
+        goodbooks_path,
+        dtype={"isbn": "string", "isbn13": "string"},
+    )
+
+    mapping = match_storygraph_data(storygraph, goodbooks)
 
     if output_path is not None:
         output_path = Path(output_path)
