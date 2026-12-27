@@ -1,0 +1,30 @@
+cd ~/Projects/bookloop
+
+cat > .gitignore <<'EOF'
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Local datasets
+data/raw/
+
+# Generated model artifacts
+artifacts/candidates/
+
+# Local tracking state
+tracking/*.db
+tracking/*.db-*
+tracking/mlruns/
+
+# Environment and local configuration
+.env
+.env.*
+!.env.example
+
+# OS/editor files
+.DS_Store

@@ -25,5 +25,8 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "httpx>=0.29.0",
+    "ipykernel>=7.4.0",
+    "jupyter>=1.1.1",
+    "lab>=8.11",
     "pytest>=9.2.0",
 ]
