@@ -70,3 +70,6 @@ uv add "zenml[local]==0.100.0"
 # Run ZenML 
 
 uv run zenml login --local
+
+# Run PIPELINE
+uv run python runner.py

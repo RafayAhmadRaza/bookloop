@@ -34,3 +34,5 @@ tracking/mlruns/
 # Generated artifacts and local archives
 artifacts/
 archives/
+
+milestone.md
