@@ -26,3 +26,8 @@ tracking/mlruns/
 
 # OS/editor files
 .DS_Store
+
+
+# Generated artifacts and local archives
+artifacts/
+archives/
