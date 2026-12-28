@@ -35,6 +35,8 @@ def save_candidate_artifacts(
     hybrid_content_weight=0.4,
     best_cf_weight=None,
     best_content_weight=None,
+    best_feedback_weight=None,
+    feedback_weight_metrics=None,
 ):
     """Save candidate recommender artifacts and validate their alignment."""
 
@@ -109,6 +111,11 @@ def save_candidate_artifacts(
             float(best_content_weight)
             if best_content_weight is not None else None
         ),
+        "feedback_weight_selection": "validation NDCG@10, Recall@10 tie-breaker",
+        "validation_feedback_weight": (
+            float(best_feedback_weight)
+            if best_feedback_weight is not None else None
+        ),
         "n_users": int(len(user_ids)),
         "n_books": int(len(book_ids)),
         "n_ratings": int(len(ratings_model)),
@@ -133,6 +140,21 @@ def save_candidate_artifacts(
     ).write_text(
         weight_metrics.to_json(orient="index", indent=2)
     )
+
+    # Persist feedback weight tuning results when provided.
+    if feedback_weight_metrics is not None:
+        feedback_weight_metrics.to_csv(
+            candidate_dir / "feedback_weight_tuning_validation.csv"
+        )
+
+        (
+            candidate_dir / "feedback_weight_tuning_validation.json"
+        ).write_text(
+            feedback_weight_metrics.to_json(
+                orient="index",
+                indent=2,
+            )
+        )
 
     (candidate_dir / "selected_hybrid_test_metrics.json").write_text(
         final_test_metrics.to_json(orient="index", indent=2)

@@ -20,6 +20,13 @@ import os
 async def lifespan(app: FastAPI):
     """Load recommenders and feedback storage when the API starts."""
 
+    artifact_dir = os.getenv(
+        "BOOKLOOP_HYBRID_ARTIFACT_DIR",
+        "artifacts/production/hybrid",
+    )
+
+    cf_weight = float(os.getenv("BOOKLOOP_CF_WEIGHT", "0.6"))
+    content_weight = float(os.getenv("BOOKLOOP_CONTENT_WEIGHT", "0.4"))
     feedback_scores_path = os.getenv(
     "BOOKLOOP_FEEDBACK_SCORES_PATH"
 )
@@ -29,8 +36,11 @@ async def lifespan(app: FastAPI):
     )
 
     app.state.recommender = HybridRecommender(
-        feedback_scores_path=feedback_scores_path,
-        feedback_weight=feedback_weight,
+    artifact_dir=artifact_dir,
+    cf_weight=cf_weight,
+    content_weight=content_weight,
+    feedback_scores_path=feedback_scores_path,
+    feedback_weight=feedback_weight,
     )
     app.state.goodbooks_v2 = GoodbooksV2Recommender()
     app.state.feedback_store = FeedbackStore(

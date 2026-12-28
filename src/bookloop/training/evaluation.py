@@ -239,7 +239,6 @@ def evaluate_all_models(
 
     return recommendations, pd.DataFrame(metrics).T
 
-
 def recommend_with_cf_weight(
     user_idx,
     cf_scores,
@@ -248,6 +247,8 @@ def recommend_with_cf_weight(
     user_item,
     popularity,
     k=10,
+    feedback_scores=None,
+    feedback_weight=0.0,
 ):
     content_weight = 1.0 - cf_weight
 
@@ -256,7 +257,23 @@ def recommend_with_cf_weight(
         np.linalg.norm(content_scores) + 1e-12
     )
 
-    scores = cf_weight * cf_norm + content_weight * content_norm
+    scores = (
+        (1.0 - feedback_weight)
+        * (cf_weight * cf_norm + content_weight * content_norm)
+    )
+
+    if feedback_weight > 0:
+        if feedback_scores is None:
+            raise ValueError(
+                "feedback_scores are required when feedback_weight > 0"
+            )
+
+        feedback_norm = feedback_scores / (
+            np.linalg.norm(feedback_scores) + 1e-12
+        )
+
+        scores += feedback_weight * feedback_norm
+
     scores += (
         popularity / (popularity.max() + 1e-12)
     ) * 1e-7
@@ -271,7 +288,6 @@ def recommend_with_cf_weight(
 
     return top[:k]
 
-
 def evaluate_weight_grid(
     weight_values,
     evaluation_user_ids,
@@ -284,7 +300,34 @@ def evaluate_weight_grid(
     popularity,
     batch_size=256,
     top_k=10,
+    feedback_scores=None,
+    feedback_weight=0.0,
 ):
+    if not 0.0 <= feedback_weight < 1.0:
+        raise ValueError("feedback_weight must be between 0 and 1")
+
+    if feedback_weight > 0:
+        if feedback_scores is None:
+            raise ValueError("feedback_scores are required")
+
+        if len(weight_values) != 1:
+            raise ValueError(
+                "feedback evaluation requires exactly one CF weight"
+            )
+
+        feedback_scores = np.asarray(
+            feedback_scores,
+            dtype=np.float64,
+        )
+
+        if feedback_scores.shape != (len(book_ids),):
+            raise ValueError(
+                "feedback_scores must match the catalogue size"
+            )
+
+        if not np.isfinite(feedback_scores).all():
+            raise ValueError("feedback_scores must be finite")
+
     user_indices = np.array(
         [user_to_idx[int(user_id)] for user_id in evaluation_user_ids],
         dtype=np.int32,
@@ -293,6 +336,8 @@ def evaluate_weight_grid(
     recs_by_weight = {
         float(weight): {} for weight in weight_values
     }
+
+    feedback_recommendations = {}
 
     for offset in range(0, len(user_indices), batch_size):
         batch_indices = user_indices[offset:offset + batch_size]
@@ -310,17 +355,34 @@ def evaluate_weight_grid(
             user_id = int(evaluation_user_ids[offset + local_pos])
 
             for weight in weight_values:
-                recs_by_weight[float(weight)][user_id] = (
-                    recommend_with_cf_weight(
-                        int(user_idx),
-                        cf_dense,
-                        content_dense,
-                        float(weight),
-                        user_item,
-                        popularity,
-                        top_k,
-                    )
+                baseline_recommendations = recommend_with_cf_weight(
+                    int(user_idx),
+                    cf_dense,
+                    content_dense,
+                    float(weight),
+                    user_item,
+                    popularity,
+                    top_k,
                 )
+
+                recs_by_weight[float(weight)][user_id] = (
+                    baseline_recommendations
+                )
+
+                if feedback_weight > 0:
+                    feedback_recommendations[user_id] = (
+                        recommend_with_cf_weight(
+                            int(user_idx),
+                            cf_dense,
+                            content_dense,
+                            float(weight),
+                            user_item,
+                            popularity,
+                            top_k,
+                            feedback_scores=feedback_scores,
+                            feedback_weight=feedback_weight,
+                        )
+                    )
 
         print(
             f"Scored "
@@ -347,8 +409,10 @@ def evaluate_weight_grid(
         .sort_index()
     )
 
-    return results, recs_by_weight
+    if feedback_weight > 0:
+        return results, recs_by_weight, feedback_recommendations
 
+    return results, recs_by_weight
 
 def prepare_test_evaluation_data(
     test_relevant,

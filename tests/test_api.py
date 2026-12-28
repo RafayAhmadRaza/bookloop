@@ -457,6 +457,12 @@ def test_lifespan_passes_feedback_configuration(monkeypatch):
         "BOOKLOOP_FEEDBACK_SCORES_PATH",
         "temporary/feedback.csv",
     )
+    monkeypatch.setenv(
+    "BOOKLOOP_HYBRID_ARTIFACT_DIR",
+    "artifacts/candidates/hybrid_serving_test/adapter",
+    )
+    monkeypatch.setenv("BOOKLOOP_CF_WEIGHT", "0.2")
+    monkeypatch.setenv("BOOKLOOP_CONTENT_WEIGHT", "0.8")
     monkeypatch.setenv("BOOKLOOP_FEEDBACK_WEIGHT", "0.1")
 
     with (
@@ -472,6 +478,9 @@ def test_lifespan_passes_feedback_configuration(monkeypatch):
         asyncio.run(run_lifespan())
 
     assert captured == {
+        "artifact_dir": "artifacts/candidates/hybrid_serving_test/adapter",
+        "cf_weight": 0.2,
+        "content_weight": 0.8,
         "feedback_scores_path": "temporary/feedback.csv",
         "feedback_weight": 0.1,
     }

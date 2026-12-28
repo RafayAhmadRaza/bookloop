@@ -1,6 +1,6 @@
 
 from typing import Any
-
+from bookloop.training.manifest import create_artifact_manifest
 import mlflow
 import numpy as np
 import pandas as pd
@@ -39,6 +39,16 @@ from bookloop.training.feedback_model import (
     fit_final_feedback_classifier,
     score_catalogue,
     save_feedback_classifier_candidate,
+)
+from bookloop.training.evaluation import (
+    prepare_evaluation_data,
+    evaluate_all_models,
+    evaluate_weight_grid,
+    prepare_test_evaluation_data,
+    ranking_metrics,
+)
+from bookloop.training.feedback_recommendation_evaluation import (
+    evaluate_feedback_recommendations,
 )
 
 @step(
@@ -187,11 +197,19 @@ def evaluate_models(
     output_materializers=CloudpickleMaterializer,
 )
 def tune_hybrid(
+    datasets: Any,
     interactions: Any,
     features: Any,
     item_similarity: Any,
     validation_data: Any,
+    random_seed: int,
 ) -> Any:
+    top_k = 10
+
+    # --------------------------------------------------
+    # 1. Select baseline CF/content weights
+    # --------------------------------------------------
+
     weight_values = np.round(
         np.linspace(0.0, 1.0, 11),
         2,
@@ -208,7 +226,7 @@ def tune_hybrid(
         book_ids=interactions["book_ids"],
         popularity=validation_data["popularity"],
         batch_size=256,
-        top_k=10,
+        top_k=top_k,
     )
 
     weight_metrics = weight_metrics.sort_values(
@@ -221,21 +239,207 @@ def tune_hybrid(
 
     print("\nHybrid weight results:")
     print(weight_metrics.to_string())
+
     print(
-        f"\nSelected weights: "
+        f"\nSelected baseline weights: "
         f"CF={best_cf_weight:.2f}, "
         f"Content={best_content_weight:.2f}"
     )
 
+    # --------------------------------------------------
+    # 2. Build classifier using training ratings only
+    # --------------------------------------------------
+
+    item_tfidf = features["content"]["item_tfidf"]
+    book_ids = interactions["book_ids"]
+
+    training_feedback = datasets["train_ratings"][
+        ["book_id", "rating"]
+    ].copy()
+
+    training_feedback["preference"] = np.where(
+        training_feedback["rating"] >= 4,
+        1,
+        -1,
+    )
+
+    aggregated_feedback = aggregate_book_feedback(
+        training_feedback[["book_id", "preference"]]
+    )
+
+    if aggregated_feedback["label"].nunique() != 2:
+        raise ValueError(
+            "Training ratings must produce both positive "
+            "and negative book-level feedback labels."
+        )
+
+    feedback_training_data = build_feedback_feature_data(
+        aggregated_feedback,
+        item_tfidf,
+        book_ids,
+    )
+
+    print("\nFeedback classifier training:")
+    print(
+        f"Distinct books: "
+        f"{len(feedback_training_data['book_ids']):,}"
+    )
+    print(
+        f"Positive books: "
+        f"{int((feedback_training_data['y'] == 1).sum()):,}"
+    )
+    print(
+        f"Negative books: "
+        f"{int((feedback_training_data['y'] == 0).sum()):,}"
+    )
+
+    feedback_classifier = fit_final_feedback_classifier(
+        feedback_training_data,
+        random_state=random_seed,
+    )
+
+    # --------------------------------------------------
+    # 3. Score the entire catalogue
+    # --------------------------------------------------
+
+    feedback_scores_df = score_catalogue(
+        feedback_classifier,
+        item_tfidf,
+        book_ids,
+    )
+
+    feedback_scores_df["book_id"] = (
+        feedback_scores_df["book_id"]
+        .astype(str)
+        .str.strip()
+    )
+
+    score_lookup = feedback_scores_df.set_index(
+        "book_id"
+    )["preference_score"]
+
+    feedback_scores = np.array(
+        [
+            score_lookup.loc[str(book_id).strip()]
+            for book_id in book_ids
+        ],
+        dtype=np.float64,
+    )
+
+    # --------------------------------------------------
+    # 4. Evaluate feedback weights on validation data
+    # --------------------------------------------------
+
+    feedback_weight_values = [
+        0.00,
+        0.05,
+        0.10,
+        0.15,
+        0.20,
+    ]
+
+    baseline_metrics = weight_metrics.loc[best_cf_weight]
+
+    feedback_weight_results = [{
+        "feedback_weight": 0.0,
+        "ndcg@10": float(baseline_metrics["ndcg@10"]),
+        "recall@10": float(baseline_metrics["recall@10"]),
+        "precision@10": float(baseline_metrics["precision@10"]),
+    }]
+
+    for feedback_weight in feedback_weight_values[1:]:
+        _, _, feedback_recommendations = evaluate_weight_grid(
+            weight_values=[best_cf_weight],
+            evaluation_user_ids=validation_data["eval_user_ids"],
+            relevant_map=validation_data["validation_by_user"],
+            user_to_idx=interactions["user_to_idx"],
+            user_item=interactions["user_item"],
+            item_similarity=item_similarity,
+            item_tfidf=item_tfidf,
+            book_ids=book_ids,
+            popularity=validation_data["popularity"],
+            batch_size=256,
+            top_k=top_k,
+            feedback_scores=feedback_scores,
+            feedback_weight=feedback_weight,
+        )
+
+        feedback_metrics = ranking_metrics(
+            feedback_recommendations,
+            validation_data["validation_by_user"],
+            book_ids,
+            top_k,
+        )
+
+        feedback_weight_results.append({
+            "feedback_weight": feedback_weight,
+            "ndcg@10": float(feedback_metrics["ndcg@10"]),
+            "recall@10": float(feedback_metrics["recall@10"]),
+            "precision@10": float(feedback_metrics["precision@10"]),
+        })
+
+        print(f"Evaluated feedback weight: {feedback_weight:.2f}")
+
+    # --------------------------------------------------
+    # 5. Select the best feedback weight
+    # --------------------------------------------------
+
+    feedback_weight_metrics = pd.DataFrame(
+        feedback_weight_results
+    ).set_index("feedback_weight")
+
+    feedback_weight_metrics = feedback_weight_metrics.sort_values(
+        ["ndcg@10", "recall@10"],
+        ascending=False,
+    )
+
+    best_feedback_weight = float(
+        feedback_weight_metrics.index[0]
+    )
+
+    print("\nValidation feedback weight results:")
+    print(feedback_weight_metrics.to_string())
+
+    print(
+        f"\nSelected weights: "
+        f"CF={best_cf_weight:.2f}, "
+        f"Content={best_content_weight:.2f}, "
+        f"Feedback={best_feedback_weight:.2f}"
+    )
+
+    # --------------------------------------------------
+    # 6. Log validation results
+    # --------------------------------------------------
+
     mlflow.log_metric("best_cf_weight", best_cf_weight)
     mlflow.log_metric("best_content_weight", best_content_weight)
+    mlflow.log_metric(
+        "best_feedback_weight",
+        best_feedback_weight,
+    )
+
+    for feedback_weight, row in feedback_weight_metrics.iterrows():
+        weight_key = f"{int(round(feedback_weight * 100)):03d}"
+
+        for metric_name in [
+            "ndcg@10",
+            "recall@10",
+            "precision@10",
+        ]:
+            mlflow.log_metric(
+                f"validation_feedback_{weight_key}_{metric_name.replace('@', '_at_')}",
+                float(row[metric_name]),
+            )
 
     return {
         "weight_metrics": weight_metrics,
         "recommendations": recommendations,
         "best_cf_weight": best_cf_weight,
         "best_content_weight": best_content_weight,
+        "feedback_weight_metrics": feedback_weight_metrics,
+        "best_feedback_weight": best_feedback_weight,
     }
+
 
 
 @step(
@@ -251,46 +455,286 @@ def evaluate_test(
     tuned_weights: Any,
     random_seed: int,
 ) -> Any:
+    top_k = 10
+    feedback_weight = float(
+        tuned_weights["best_feedback_weight"]
+    )
+
+    item_tfidf = features["content"]["item_tfidf"]
+    book_ids = interactions["book_ids"]
+
+    # --------------------------------------------------
+    # 1. Prepare held-out test evaluation data
+    # --------------------------------------------------
+
     test_data = prepare_test_evaluation_data(
         datasets["test_relevant"],
         random_seed=random_seed,
         evaluation_user_limit=10_000,
     )
 
-    test_metrics, test_recommendations = evaluate_weight_grid(
-        weight_values=[tuned_weights["best_cf_weight"]],
-        evaluation_user_ids=test_data["final_test_user_ids"],
-        relevant_map=test_data["test_by_user"],
-        user_to_idx=interactions["user_to_idx"],
-        user_item=interactions["user_item"],
-        item_similarity=item_similarity,
-        item_tfidf=features["content"]["item_tfidf"],
-        book_ids=interactions["book_ids"],
-        popularity=validation_data["popularity"],
-        batch_size=256,
-        top_k=10,
+    selected_user_ids = set(
+        map(int, test_data["final_test_user_ids"])
     )
 
-    print("\nIndependent test metrics:")
+    test_relevant_by_user = {
+        int(user_id): relevant_books
+        for user_id, relevant_books in test_data["test_by_user"].items()
+        if int(user_id) in selected_user_ids
+    }
+
+    best_cf_weight = float(
+        tuned_weights["best_cf_weight"]
+    )
+
+    # --------------------------------------------------
+    # 2. Build simulated feedback from training ratings
+    # --------------------------------------------------
+
+    training_feedback = datasets["train_ratings"][
+        ["book_id", "rating"]
+    ].copy()
+
+    training_feedback["preference"] = np.where(
+        training_feedback["rating"] >= 4,
+        1,
+        -1,
+    )
+
+    aggregated_feedback = aggregate_book_feedback(
+        training_feedback[["book_id", "preference"]]
+    )
+
+    if aggregated_feedback["label"].nunique() != 2:
+        raise ValueError(
+            "Training ratings must produce both positive "
+            "and negative book-level feedback labels."
+        )
+
+    feedback_training_data = build_feedback_feature_data(
+        aggregated_feedback,
+        item_tfidf,
+        book_ids,
+    )
+
+    print("\nFeedback classifier training:")
+    print(
+        f"Distinct training books: "
+        f"{len(feedback_training_data['book_ids']):,}"
+    )
+    print(
+        f"Positive books: "
+        f"{int((feedback_training_data['y'] == 1).sum()):,}"
+    )
+    print(
+        f"Negative books: "
+        f"{int((feedback_training_data['y'] == 0).sum()):,}"
+    )
+
+    # Fit using training ratings only.
+    feedback_classifier = fit_final_feedback_classifier(
+        feedback_training_data,
+        random_state=random_seed,
+    )
+
+    # --------------------------------------------------
+    # 3. Score the entire catalogue
+    # --------------------------------------------------
+
+    feedback_scores_df = score_catalogue(
+        feedback_classifier,
+        item_tfidf,
+        book_ids,
+    )
+
+    feedback_scores_df["book_id"] = (
+        feedback_scores_df["book_id"]
+        .astype(str)
+        .str.strip()
+    )
+
+    score_lookup = feedback_scores_df.set_index(
+        "book_id"
+    )["preference_score"]
+
+    feedback_scores = np.array(
+        [
+            score_lookup.loc[str(book_id).strip()]
+            for book_id in book_ids
+        ],
+        dtype=np.float64,
+    )
+
+    # --------------------------------------------------
+    # 4. Evaluate baseline and feedback recommendations
+    # --------------------------------------------------
+
+    evaluation_args = {
+        "weight_values": [best_cf_weight],
+        "evaluation_user_ids": test_data["final_test_user_ids"],
+        "relevant_map": test_relevant_by_user,
+        "user_to_idx": interactions["user_to_idx"],
+        "user_item": interactions["user_item"],
+        "item_similarity": item_similarity,
+        "item_tfidf": item_tfidf,
+        "book_ids": book_ids,
+        "popularity": validation_data["popularity"],
+        "batch_size": 256,
+        "top_k": top_k,
+    }
+
+    if feedback_weight > 0:
+        (
+            test_metrics,
+            test_recommendations,
+            feedback_recommendations,
+        ) = evaluate_weight_grid(
+            **evaluation_args,
+            feedback_scores=feedback_scores,
+            feedback_weight=feedback_weight,
+        )
+    else:
+        (
+            test_metrics,
+            test_recommendations,
+        ) = evaluate_weight_grid(
+            **evaluation_args,
+        )
+
+        # With zero feedback weight, both recommendation
+        # lists are identical.
+        feedback_recommendations = test_recommendations[
+            best_cf_weight
+        ]
+
+    baseline_recommendations = test_recommendations[
+        best_cf_weight
+    ]
+
+    # --------------------------------------------------
+    # 5. Compare ranking, diversity, novelty and coverage
+    # --------------------------------------------------
+
+    feedback_comparison = evaluate_feedback_recommendations(
+        baseline_recommendations=baseline_recommendations,
+        feedback_recommendations=feedback_recommendations,
+        relevant_by_user=test_relevant_by_user,
+        book_ids=book_ids,
+        catalogue=datasets["books"],
+        item_tfidf=item_tfidf,
+        top_k=top_k,
+    )
+
+    print("\nIndependent baseline test metrics:")
     print(test_metrics.to_string())
+
+    print("\nBaseline vs feedback-enhanced recommendations:")
+    print(feedback_comparison.to_string())
 
     if len(test_metrics) != 1:
         raise RuntimeError(
             "Expected exactly one independent test result."
         )
 
+    # --------------------------------------------------
+    # 6. Log baseline ranking metrics
+    # --------------------------------------------------
+
     for metric_name, value in test_metrics.iloc[0].items():
-        if pd.notna(value) and isinstance(value, (int, float, np.number)):
+        if pd.notna(value) and isinstance(
+            value, (int, float, np.number)
+        ):
             metric_key = (
                 f"test_{metric_name}"
                 .lower()
                 .replace("@", "_at_")
             )
-            mlflow.log_metric(metric_key, float(value))
+
+            mlflow.log_metric(
+                metric_key,
+                float(value),
+            )
+
+    # --------------------------------------------------
+    # 7. Log baseline and feedback comparison metrics
+    # --------------------------------------------------
+
+    for model_name, metrics in feedback_comparison.iterrows():
+        for metric_name, value in metrics.items():
+            if pd.notna(value) and isinstance(
+                value, (int, float, np.number)
+            ):
+                metric_key = (
+                    f"test_{model_name}_{metric_name}"
+                    .lower()
+                    .replace("@", "_at_")
+                )
+
+                mlflow.log_metric(
+                    metric_key,
+                    float(value),
+                )
+
+    # --------------------------------------------------
+    # 8. Log metric differences
+    # --------------------------------------------------
+
+    for metric_name in feedback_comparison.columns:
+        baseline_value = feedback_comparison.loc[
+            "baseline", metric_name
+        ]
+
+        feedback_value = feedback_comparison.loc[
+            "feedback", metric_name
+        ]
+
+        if (
+            pd.notna(baseline_value)
+            and pd.notna(feedback_value)
+        ):
+            metric_key = (
+                f"test_feedback_delta_{metric_name}"
+                .lower()
+                .replace("@", "_at_")
+                .replace(" ", "_")
+            )
+
+            mlflow.log_metric(
+                metric_key,
+                float(feedback_value - baseline_value),
+            )
+
+    # --------------------------------------------------
+    # 9. Log experiment configuration
+    # --------------------------------------------------
+
+    mlflow.log_param(
+        "test_feedback_weight",
+        feedback_weight,
+    )
+
+    mlflow.log_param(
+        "test_feedback_training_source",
+        "goodbooks_train_ratings",
+    )
+
+    mlflow.log_param(
+        "test_best_cf_weight",
+        best_cf_weight,
+    )
+
+    print(f"\nFeedback weight: {feedback_weight}")
+    print(f"Selected CF weight: {best_cf_weight}")
+
+    # --------------------------------------------------
+    # 10. Return results
+    # --------------------------------------------------
 
     return {
         "metrics": test_metrics,
         "recommendations": test_recommendations,
+        "feedback_recommendations": feedback_recommendations,
+        "feedback_comparison": feedback_comparison,
     }
 
 
@@ -668,16 +1112,55 @@ def save_artifacts(
         hybrid_content_weight=0.4,
         best_cf_weight=tuned_weights["best_cf_weight"],
         best_content_weight=tuned_weights["best_content_weight"],
+        best_feedback_weight=tuned_weights["best_feedback_weight"],
+feedback_weight_metrics=tuned_weights["feedback_weight_metrics"],
     )
+
+    # Persist baseline vs feedback recommendation comparison.
+    feedback_comparison = test_results["feedback_comparison"]
+
+    comparison_csv_path = (
+        f"{candidate_dir}/feedback_recommendation_comparison.csv"
+    )
+    comparison_json_path = (
+        f"{candidate_dir}/feedback_recommendation_comparison.json"
+    )
+
+    feedback_comparison.to_csv(comparison_csv_path)
+    feedback_comparison.to_json(
+        comparison_json_path,
+        orient="index",
+        indent=2,
+    )
+
+    artifact_paths = [
+        str(path) for path in result["artifact_paths"]
+    ]
+
+    artifact_paths.extend([
+        comparison_csv_path,
+        comparison_json_path,
+    ])
+
+    # Generate manifest after every candidate artifact has been saved.
+    manifest = create_artifact_manifest(candidate_dir)
+
+    manifest_path = f"{candidate_dir}/artifact_manifest.json"
+    artifact_paths.append(manifest_path)
+
+    print("Saved feedback recommendation comparison:")
+    print(f"  {comparison_csv_path}")
+    print(f"  {comparison_json_path}")
+
+    print("\nGenerated candidate artifact manifest:")
+    print(f"  {manifest_path}")
+    print(f"  Files covered: {manifest['file_count']}")
 
     return {
         "config": result["config"],
         "checks": result["checks"],
-        "artifact_paths": [
-            str(path) for path in result["artifact_paths"]
-        ],
+        "artifact_paths": artifact_paths,
     }
-
 
 @pipeline(
     name="bookloop_hybrid_training",
@@ -819,10 +1302,12 @@ def hybrid_training_pipeline(
     )
 
     tuned_weights = tune_hybrid(
+        datasets,
         interactions,
         features,
         item_similarity,
         validation_data,
+        random_seed,
     )
 
     test_results = evaluate_test(
