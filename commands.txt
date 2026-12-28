@@ -69,4 +69,4 @@ uv add "zenml[local]==0.100.0"
 
 # Run ZenML 
 
-uv zenml login --local
+uv run zenml login --local

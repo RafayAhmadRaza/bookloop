@@ -209,3 +209,204 @@ def test_feedback_requires_matching_batch_metadata(store):
             model_version="hybrid-v1",
         )
 
+
+
+def test_get_feedback_events_returns_empty_list(store):
+    assert store.get_feedback_events() == []
+
+
+def test_get_feedback_events_returns_saved_event(store):
+    batch = store.create_recommendation_batch(
+        book_ids=["123"],
+        source="hybrid",
+        model_version="hybrid-v1",
+    )
+
+    event = store.add_feedback(
+        recommendation_id=batch["recommendation_id"],
+        book_id="123",
+        feedback_type="like",
+        source="hybrid",
+        model_version="hybrid-v1",
+        rating=5,
+        session_id="session-001",
+    )
+
+    events = store.get_feedback_events()
+
+    assert len(events) == 1
+    assert events[0] == event
+
+
+def test_get_feedback_events_returns_chronological_order(store):
+    batch = store.create_recommendation_batch(
+        book_ids=["123", "456"],
+        source="hybrid",
+        model_version="hybrid-v1",
+    )
+
+    first_event = store.add_feedback(
+        recommendation_id=batch["recommendation_id"],
+        book_id="123",
+        feedback_type="like",
+        source="hybrid",
+        model_version="hybrid-v1",
+    )
+
+    second_event = store.add_feedback(
+        recommendation_id=batch["recommendation_id"],
+        book_id="456",
+        feedback_type="dislike",
+        source="hybrid",
+        model_version="hybrid-v1",
+    )
+
+    events = store.get_feedback_events()
+
+    assert [event["event_id"] for event in events] == [
+        first_event["event_id"],
+        second_event["event_id"],
+    ]
+
+
+
+def test_processed_feedback_event_ids_initially_empty(store):
+    assert store.get_processed_feedback_event_ids() == set()
+
+
+def test_mark_feedback_events_processed_persists_ids(store):
+    batch = store.create_recommendation_batch(
+        book_ids=["book-1", "book-2"],
+        source="hybrid",
+        model_version="hybrid-v1",
+    )
+
+    first = store.add_feedback(
+        recommendation_id=batch["recommendation_id"],
+        book_id="book-1",
+        feedback_type="like",
+        source="hybrid",
+        model_version="hybrid-v1",
+    )
+    second = store.add_feedback(
+        recommendation_id=batch["recommendation_id"],
+        book_id="book-2",
+        feedback_type="dislike",
+        source="hybrid",
+        model_version="hybrid-v1",
+    )
+
+    inserted = store.mark_feedback_events_processed(
+        [first["event_id"], second["event_id"]],
+        training_run_id="run-1",
+    )
+
+    assert inserted == 2
+    assert store.get_processed_feedback_event_ids() == {
+        first["event_id"],
+        second["event_id"],
+    }
+
+
+def test_marking_processed_events_twice_does_not_overwrite_run(store):
+    batch = store.create_recommendation_batch(
+        book_ids=["book-1"],
+        source="hybrid",
+        model_version="hybrid-v1",
+    )
+    event = store.add_feedback(
+        recommendation_id=batch["recommendation_id"],
+        book_id="book-1",
+        feedback_type="like",
+        source="hybrid",
+        model_version="hybrid-v1",
+    )
+
+    event_id = event["event_id"]
+
+    assert store.mark_feedback_events_processed(
+        [event_id],
+        training_run_id="run-1",
+    ) == 1
+
+    assert store.mark_feedback_events_processed(
+        [event_id],
+        training_run_id="run-2",
+    ) == 0
+
+    with store._connect() as connection:
+        row = connection.execute(
+            """
+            SELECT training_run_id
+            FROM processed_feedback_events
+            WHERE event_id = ?
+            """,
+            (event_id,),
+        ).fetchone()
+
+    assert row["training_run_id"] == "run-1"
+
+
+def test_mark_feedback_events_processed_rejects_unknown_event(store):
+    with pytest.raises(ValueError, match="Unknown feedback event ID"):
+        store.mark_feedback_events_processed(
+            ["unknown-event"],
+            training_run_id="run-1",
+        )
+
+
+def test_mark_feedback_events_processed_rejects_empty_run_id(store):
+    with pytest.raises(ValueError, match="Training run ID cannot be empty"):
+        store.mark_feedback_events_processed(
+            [],
+            training_run_id=" ",
+        )
+
+
+@pytest.mark.parametrize(
+    "event_ids",
+    [
+        "not-a-list",
+        ["event-1", ""],
+        ["event-1", "event-1"],
+    ],
+)
+def test_mark_feedback_events_processed_rejects_invalid_event_ids(
+    store, event_ids
+):
+    with pytest.raises(ValueError):
+        store.mark_feedback_events_processed(
+            event_ids,
+            training_run_id="run-1",
+        )
+
+
+def test_mark_feedback_events_processed_accepts_empty_list(store):
+    assert store.mark_feedback_events_processed(
+        [],
+        training_run_id="run-1",
+    ) == 0
+
+
+def test_mark_feedback_events_processed_is_atomic(store):
+    batch = store.create_recommendation_batch(
+        book_ids=["book-1"],
+        source="hybrid",
+        model_version="hybrid-v1",
+    )
+    event = store.add_feedback(
+        recommendation_id=batch["recommendation_id"],
+        book_id="book-1",
+        feedback_type="like",
+        source="hybrid",
+        model_version="hybrid-v1",
+    )
+
+    with pytest.raises(ValueError, match="Unknown feedback event ID"):
+        store.mark_feedback_events_processed(
+            [event["event_id"], "unknown-event"],
+            training_run_id="run-1",
+        )
+
+    assert store.get_processed_feedback_event_ids() == set()
+

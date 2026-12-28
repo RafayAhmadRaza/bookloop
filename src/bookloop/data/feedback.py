@@ -36,8 +36,7 @@ class FeedbackStore:
         return connection
 
     def initialize(self):
-        """Create the feedback table if it does not exist."""
-
+        """Create the feedback tables if they do not exist."""
         with self._connect() as connection:
             connection.execute(
                 """
@@ -86,7 +85,6 @@ class FeedbackStore:
                 """
             )
 
-
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS recommendation_batches (
@@ -112,8 +110,16 @@ class FeedbackStore:
                 """
             )
 
-
-
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS processed_feedback_events (
+                    event_id TEXT PRIMARY KEY,
+                    training_run_id TEXT NOT NULL,
+                    processed_at TEXT NOT NULL
+                )
+                """
+            )
+    
     def create_recommendation_batch(
         self,
         book_ids: list[str],
@@ -345,3 +351,106 @@ class FeedbackStore:
 
 
         return event
+
+    def get_feedback_events(self) -> list[dict]:
+        """Retrieve all feedback events in chronological order."""
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT
+                    event_id,
+                    recommendation_id,
+                    book_id,
+                    feedback_type,
+                    rating,
+                    source,
+                    model_version,
+                    session_id,
+                    created_at
+                FROM feedback_events
+                ORDER BY created_at ASC, event_id ASC
+                """
+            ).fetchall()
+
+        return [dict(row) for row in rows]
+
+    def get_processed_feedback_event_ids(self) -> set[str]:
+        """Retrieve IDs of feedback events already processed."""
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT event_id
+                FROM processed_feedback_events
+                """
+            ).fetchall()
+
+        return {row["event_id"] for row in rows}
+
+    def mark_feedback_events_processed(
+        self,
+        event_ids: list[str],
+        training_run_id: str,
+    ) -> int:
+        """Mark feedback events as consumed by a successful training run."""
+
+        if (
+            not isinstance(training_run_id, str)
+            or not training_run_id.strip()
+        ):
+            raise ValueError("Training run ID cannot be empty.")
+
+        if not isinstance(event_ids, list):
+            raise ValueError("Event IDs must be provided as a list.")
+
+        if any(
+            not isinstance(event_id, str) or not event_id.strip()
+            for event_id in event_ids
+        ):
+            raise ValueError("Event IDs cannot be empty.")
+
+        if len(set(event_ids)) != len(event_ids):
+            raise ValueError("Duplicate event IDs are not allowed.")
+
+        if not event_ids:
+            return 0
+
+        processed_at = datetime.now(timezone.utc).isoformat()
+
+        with self._connect() as connection:
+            for event_id in event_ids:
+                exists = connection.execute(
+                    """
+                    SELECT 1
+                    FROM feedback_events
+                    WHERE event_id = ?
+                    """,
+                    (event_id,),
+                ).fetchone()
+
+                if exists is None:
+                    raise ValueError(
+                        f"Unknown feedback event ID: {event_id}"
+                    )
+
+            before = connection.total_changes
+
+            connection.executemany(
+                """
+                INSERT OR IGNORE INTO processed_feedback_events (
+                    event_id,
+                    training_run_id,
+                    processed_at
+                )
+                VALUES (?, ?, ?)
+                """,
+                [
+                    (event_id, training_run_id, processed_at)
+                    for event_id in event_ids
+                ],
+            )
+
+            inserted = connection.total_changes - before
+
+        return inserted
