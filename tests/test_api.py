@@ -6,6 +6,9 @@ from fastapi.testclient import TestClient
 from bookloop.api.main import app
 import pandas as pd
 
+import sqlite3
+from bookloop.data.feedback import FeedbackStore
+
 
 
 
@@ -20,12 +23,19 @@ def restore_app_state(client):
         "recommender": app.state.recommender,
         "goodbooks_v2": app.state.goodbooks_v2,
         "storygraph_profile": app.state.storygraph_profile,
+        "feedback_store": app.state.feedback_store,
     }
 
     yield
 
     for key, value in original_state.items():
         setattr(app.state, key, value)
+
+@pytest.fixture
+def isolated_feedback_store(tmp_path, monkeypatch):
+    store = FeedbackStore(tmp_path / "feedback.sqlite3")
+    monkeypatch.setattr(app.state, "feedback_store", store)
+    return store
 
 def test_root_endpoint(client):
     response = client.get("/")
@@ -68,6 +78,25 @@ def test_recommendations_endpoint(client):
     assert first_book["title"] == "The Bastard of Istanbul"
     assert "score" in first_book
 
+def test_recommendations_create_feedback_batch(
+    client,
+    isolated_feedback_store,
+):
+    response = client.get("/recommendations/1")
+
+    assert response.status_code == 200
+
+    data = response.json()
+    recommendation_id = data["recommendation_id"]
+
+    assert recommendation_id is not None
+    assert data["count"] == 10
+
+    for book in data["recommendations"]:
+        assert isolated_feedback_store.was_recommended(
+            recommendation_id,
+            str(book["id"]),
+        )
 
 def test_custom_top_n(client):
     response = client.get("/recommendations/1?top_n=15")
@@ -175,7 +204,7 @@ def test_cold_start_unavailable_recommender(client, monkeypatch):
     assert response.status_code == 503
 
 
-def test_cold_start_handles_missing_metadata(client, monkeypatch):
+def test_cold_start_handles_missing_metadata(client, monkeypatch,isolated_feedback_store):
     class FakeRecommender:
         def recommend_from_preferences(
             self,
@@ -203,12 +232,14 @@ def test_cold_start_handles_missing_metadata(client, monkeypatch):
         json={"preferences": ["fantasy"]},
     )
 
-    assert response.status_code == 200
+    assert response.json()["recommendation_id"] is None
 
-    book = response.json()["recommendations"][0]
+    with sqlite3.connect(isolated_feedback_store.db_path) as connection:
+        batch_count = connection.execute(
+            "SELECT COUNT(*) FROM recommendation_batches"
+        ).fetchone()[0]
 
-    assert book["title"] == "Test Book"
-    assert book["average_rating"] is None
+    assert batch_count == 0
 
 def test_storygraph_upload_endpoint(client):
     csv_content = (
@@ -239,3 +270,164 @@ def test_storygraph_upload_endpoint(client):
 
     assert data["count"] == 10
     assert len(data["recommendations"]) == 10
+
+
+def test_cold_start_creates_feedback_batch(
+    client,
+    isolated_feedback_store,
+):
+    response = client.post(
+        "/recommendations/cold-start",
+        json={"preferences": ["fantasy"]},
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+    recommendation_id = data["recommendation_id"]
+
+    assert recommendation_id is not None
+    assert data["count"] == 10
+
+    for book in data["recommendations"]:
+        assert isolated_feedback_store.was_recommended(
+            recommendation_id,
+            str(book["book_id"]),
+        )
+
+
+def test_submit_feedback(client, isolated_feedback_store):
+    recommendations_response = client.get("/recommendations/1")
+    assert recommendations_response.status_code == 200
+
+    recommendations = recommendations_response.json()
+    recommendation_id = recommendations["recommendation_id"]
+    book_id = recommendations["recommendations"][0]["id"]
+
+    response = client.post(
+        "/feedback",
+        json={
+            "recommendation_id": recommendation_id,
+            "book_id": str(book_id),
+            "feedback_type": "like",
+            "rating": 5,
+        },
+    )
+
+    assert response.status_code == 201
+
+    data = response.json()
+    assert data["status"] == "accepted"
+    assert data["feedback"]["recommendation_id"] == recommendation_id
+    assert data["feedback"]["book_id"] == str(book_id)
+    assert data["feedback"]["feedback_type"] == "like"
+    assert data["feedback"]["rating"] == 5
+
+
+def test_submit_feedback_unknown_recommendation(
+    client,
+    isolated_feedback_store,
+):
+    response = client.post(
+        "/feedback",
+        json={
+            "recommendation_id": "nonexistent-batch",
+            "book_id": "123",
+            "feedback_type": "like",
+        },
+    )
+
+    assert response.status_code == 404
+    assert "Unknown recommendation ID" in response.json()["detail"]
+
+
+
+
+def test_submit_feedback_for_unrecommended_book(
+    client,
+    isolated_feedback_store,
+):
+    recommendations_response = client.get("/recommendations/1")
+    assert recommendations_response.status_code == 200
+
+    recommendation_id = recommendations_response.json()["recommendation_id"]
+
+    response = client.post(
+        "/feedback",
+        json={
+            "recommendation_id": recommendation_id,
+            "book_id": "not-recommended-123",
+            "feedback_type": "like",
+        },
+    )
+
+    assert response.status_code == 422
+    assert "not part" in response.json()["detail"]
+
+
+
+@pytest.mark.parametrize(
+    "feedback_type",
+    ["unknown", "", "READ"],
+)
+def test_submit_feedback_invalid_type(
+    client,
+    isolated_feedback_store,
+    feedback_type,
+):
+    recommendations_response = client.get("/recommendations/1")
+    assert recommendations_response.status_code == 200
+
+    recommendation_id = recommendations_response.json()["recommendation_id"]
+    book_id = recommendations_response.json()["recommendations"][0]["id"]
+
+    response = client.post(
+        "/feedback",
+        json={
+            "recommendation_id": recommendation_id,
+            "book_id": str(book_id),
+            "feedback_type": feedback_type,
+        },
+    )
+
+    assert response.status_code == 422
+    assert "feedback type" in response.json()["detail"]
+
+@pytest.mark.parametrize("rating", [0, 6, -1, 4.5])
+def test_submit_feedback_invalid_rating(
+    client,
+    isolated_feedback_store,
+    rating,
+):
+    recommendations_response = client.get("/recommendations/1")
+    assert recommendations_response.status_code == 200
+
+    data = recommendations_response.json()
+
+    response = client.post(
+        "/feedback",
+        json={
+            "recommendation_id": data["recommendation_id"],
+            "book_id": str(data["recommendations"][0]["id"]),
+            "feedback_type": "like",
+            "rating": rating,
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_submit_feedback_unavailable_storage(client, monkeypatch):
+    monkeypatch.setattr(app.state, "feedback_store", None)
+
+    response = client.post(
+        "/feedback",
+        json={
+            "recommendation_id": "batch-001",
+            "book_id": "123",
+            "feedback_type": "like",
+        },
+    )
+
+    assert response.status_code == 503
+    assert "Feedback storage is not available" in response.json()["detail"]

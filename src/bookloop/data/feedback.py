@@ -1,0 +1,347 @@
+
+from datetime import datetime, timezone
+from pathlib import Path
+import sqlite3
+from uuid import uuid4
+
+
+FEEDBACK_TYPES = {
+    "like",
+    "dislike",
+    "read",
+    "not_interested",
+}
+
+FEEDBACK_SOURCES = {
+    "hybrid",
+    "cold_start",
+}
+
+
+class FeedbackStore:
+    """Persist recommendation feedback in a local SQLite database."""
+
+    def __init__(
+        self,
+        db_path: str | Path = "artifacts/feedback/feedback.sqlite3",
+    ):
+        self.db_path = Path(db_path)
+        self.initialize()
+
+    def _connect(self):
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+
+        connection = sqlite3.connect(self.db_path)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    def initialize(self):
+        """Create the feedback table if it does not exist."""
+
+        with self._connect() as connection:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS feedback_events (
+                    event_id TEXT PRIMARY KEY,
+                    recommendation_id TEXT NOT NULL,
+                    book_id TEXT NOT NULL,
+                    feedback_type TEXT NOT NULL
+                        CHECK (
+                            feedback_type IN (
+                                'like',
+                                'dislike',
+                                'read',
+                                'not_interested'
+                            )
+                        ),
+                    rating INTEGER
+                        CHECK (
+                            rating IS NULL OR
+                            rating BETWEEN 1 AND 5
+                        ),
+                    source TEXT NOT NULL
+                        CHECK (
+                            source IN ('hybrid', 'cold_start')
+                        ),
+                    model_version TEXT NOT NULL,
+                    session_id TEXT,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+
+            connection.execute(
+                """
+                CREATE INDEX IF NOT EXISTS
+                idx_feedback_recommendation
+                ON feedback_events(recommendation_id)
+                """
+            )
+
+            connection.execute(
+                """
+                CREATE INDEX IF NOT EXISTS
+                idx_feedback_created_at
+                ON feedback_events(created_at)
+                """
+            )
+
+
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS recommendation_batches (
+                    recommendation_id TEXT PRIMARY KEY,
+                    source TEXT NOT NULL
+                        CHECK (source IN ('hybrid', 'cold_start')),
+                    model_version TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS recommendation_batch_books (
+                    recommendation_id TEXT NOT NULL,
+                    book_id TEXT NOT NULL,
+                    PRIMARY KEY (recommendation_id, book_id),
+                    FOREIGN KEY (recommendation_id)
+                        REFERENCES recommendation_batches(recommendation_id)
+                        ON DELETE CASCADE
+                )
+                """
+            )
+
+
+
+    def create_recommendation_batch(
+        self,
+        book_ids: list[str],
+        source: str,
+        model_version: str,
+    ) -> dict:
+        """Record a recommendation response and its recommended books."""
+
+        if source not in FEEDBACK_SOURCES:
+            raise ValueError("Unsupported recommendation source.")
+
+        if (
+            not isinstance(model_version, str)
+            or not model_version.strip()
+        ):
+            raise ValueError("Model version cannot be empty.")
+
+        if not book_ids:
+            raise ValueError("At least one book ID is required.")
+
+        if any(
+            not isinstance(book_id, str) or not book_id.strip()
+            for book_id in book_ids
+        ):
+            raise ValueError("Book IDs cannot be empty.")
+
+        if len(set(book_ids)) != len(book_ids):
+            raise ValueError("Duplicate book IDs are not allowed.")
+
+        batch = {
+            "recommendation_id": str(uuid4()),
+            "source": source,
+            "model_version": model_version,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "book_ids": book_ids,
+        }
+
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO recommendation_batches (
+                    recommendation_id,
+                    source,
+                    model_version,
+                    created_at
+                )
+                VALUES (
+                    :recommendation_id,
+                    :source,
+                    :model_version,
+                    :created_at
+                )
+                """,
+                batch,
+            )
+
+            connection.executemany(
+                """
+                INSERT INTO recommendation_batch_books (
+                    recommendation_id,
+                    book_id
+                )
+                VALUES (?, ?)
+                """,
+                [
+                    (batch["recommendation_id"], book_id)
+                    for book_id in book_ids
+                ],
+            )
+
+        return batch
+
+    def was_recommended(
+        self,
+        recommendation_id: str,
+        book_id: str,
+    ) -> bool:
+        """Check whether a book belongs to a recorded recommendation."""
+
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT 1
+                FROM recommendation_batch_books
+                WHERE recommendation_id = ?
+                AND book_id = ?
+                """,
+                (recommendation_id, book_id),
+            ).fetchone()
+
+        return row is not None
+
+    def get_recommendation_batch(
+        self,
+        recommendation_id: str,
+    ) -> dict | None:
+        """Retrieve metadata for a recommendation batch."""
+
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT recommendation_id, source, model_version
+                FROM recommendation_batches
+                WHERE recommendation_id = ?
+                """,
+                (recommendation_id,),
+            ).fetchone()
+
+        return dict(row) if row is not None else None
+
+
+    def add_feedback(
+        self,
+        recommendation_id: str,
+        book_id: str,
+        feedback_type: str,
+        source: str,
+        model_version: str,
+        rating: int | None = None,
+        session_id: str | None = None,
+    ) -> dict:
+        """Validate and persist one feedback event."""
+
+        if feedback_type not in FEEDBACK_TYPES:
+            raise ValueError("Unsupported feedback type.")
+
+        if source not in FEEDBACK_SOURCES:
+            raise ValueError("Unsupported feedback source.")
+
+        if rating is not None:
+            if (
+                isinstance(rating, bool)
+                or not isinstance(rating, int)
+                or not 1 <= rating <= 5
+            ):
+                raise ValueError("Rating must be an integer between 1 and 5.")
+
+        required_values = {
+            "recommendation_id": recommendation_id,
+            "book_id": book_id,
+            "model_version": model_version,
+        }
+
+        if any(
+            not isinstance(value, str) or not value.strip()
+            for value in required_values.values()
+        ):
+            raise ValueError("Required feedback fields cannot be empty.")
+
+        if session_id is not None:
+            if not isinstance(session_id, str) or not session_id.strip():
+                raise ValueError("Session ID cannot be empty.")
+
+        event = {
+            "event_id": str(uuid4()),
+            "recommendation_id": recommendation_id,
+            "book_id": book_id,
+            "feedback_type": feedback_type,
+            "rating": rating,
+            "source": source,
+            "model_version": model_version,
+            "session_id": session_id,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+        with self._connect() as connection:
+            batch = connection.execute(
+                """
+                SELECT source, model_version
+                FROM recommendation_batches
+                WHERE recommendation_id = ?
+                """,
+                (recommendation_id,),
+            ).fetchone()
+
+            if batch is None:
+                raise ValueError("Unknown recommendation ID.")
+
+            if (
+                batch["source"] != source
+                or batch["model_version"] != model_version
+            ):
+                raise ValueError(
+                    "Feedback metadata does not match recommendation batch."
+                )
+
+            recommended = connection.execute(
+                """
+                SELECT 1
+                FROM recommendation_batch_books
+                WHERE recommendation_id = ?
+                AND book_id = ?
+                """,
+                (recommendation_id, book_id),
+            ).fetchone()
+
+            if recommended is None:
+                raise ValueError(
+                    "Book was not part of this recommendation batch."
+                )
+
+            connection.execute(
+                """
+                INSERT INTO feedback_events (
+                    event_id,
+                    recommendation_id,
+                    book_id,
+                    feedback_type,
+                    rating,
+                    source,
+                    model_version,
+                    session_id,
+                    created_at
+                )
+                VALUES (
+                    :event_id,
+                    :recommendation_id,
+                    :book_id,
+                    :feedback_type,
+                    :rating,
+                    :source,
+                    :model_version,
+                    :session_id,
+                    :created_at
+                )
+                """,
+                event,
+            )
+
+
+        return event

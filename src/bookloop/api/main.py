@@ -12,15 +12,18 @@ from bookloop.recommenders import HybridRecommender
 from bookloop.recommenders.goodbooks_v2 import GoodbooksV2Recommender
 from bookloop.recommenders.storygraph import StoryGraphProfile
 from bookloop.data.storygraph import match_storygraph_data
-
+from bookloop.data.feedback import FeedbackStore
 
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Load both recommenders once when the API starts."""
+    """Load recommenders and feedback storage when the API starts."""
     app.state.recommender = HybridRecommender()
     app.state.goodbooks_v2 = GoodbooksV2Recommender()
+    app.state.feedback_store = FeedbackStore(
+        Path("artifacts/feedback/feedback.sqlite3")
+    )
     app.state.storygraph_profile = None
 
     mapping_path = Path("artifacts/storygraph/book_mapping.csv")
@@ -39,8 +42,8 @@ async def lifespan(app: FastAPI):
 
     app.state.recommender = None
     app.state.goodbooks_v2 = None
+    app.state.feedback_store = None
     app.state.storygraph_profile = None
-
 
 app = FastAPI(
     title="BookLoop API",
@@ -54,7 +57,12 @@ class ColdStartRequest(BaseModel):
     preferences: list[str] = Field(min_length=1)
     top_n: int = Field(default=10, ge=1, le=100)
 
-
+class FeedbackRequest(BaseModel):
+    recommendation_id: str = Field(min_length=1)
+    book_id: str = Field(min_length=1)
+    feedback_type: str
+    rating: int | None = Field(default=None, ge=1, le=5)
+    session_id: str | None = None
 
 class StoryGraphRequest(BaseModel):
     top_n: int = Field(default=10, ge=1, le=100)
@@ -93,11 +101,12 @@ def get_recommendations(
     top_n: int = Query(default=10, ge=1, le=100),
 ):
     recommender = getattr(app.state, "recommender", None)
+    feedback_store = getattr(app.state, "feedback_store", None)
 
-    if recommender is None:
+    if recommender is None or feedback_store is None:
         raise HTTPException(
             status_code=503,
-            detail="Recommender is not available.",
+            detail="Recommender or feedback storage is not available.",
         )
 
     try:
@@ -106,8 +115,20 @@ def get_recommendations(
             top_n=top_n,
         )
 
+        batch = None
+
+        if not results.empty:
+            batch = feedback_store.create_recommendation_batch(
+                book_ids=results["id"].astype(str).tolist(),
+                source="hybrid",
+                model_version="hybrid-v1",
+            )
+
         return {
             "user_id": user_id,
+            "recommendation_id": (
+                batch["recommendation_id"] if batch else None
+            ),
             "count": len(results),
             "recommendations": results.to_dict(orient="records"),
         }
@@ -122,11 +143,12 @@ def get_recommendations(
 @app.post("/recommendations/cold-start")
 def get_cold_start_recommendations(request: ColdStartRequest):
     recommender = getattr(app.state, "goodbooks_v2", None)
+    feedback_store = getattr(app.state, "feedback_store", None)
 
-    if recommender is None:
+    if recommender is None or feedback_store is None:
         raise HTTPException(
             status_code=503,
-            detail="Cold-start recommender is not available.",
+            detail="Cold-start recommender or feedback storage is not available.",
         )
 
     try:
@@ -135,12 +157,27 @@ def get_cold_start_recommendations(request: ColdStartRequest):
             top_n=request.top_n,
         )
 
+        batch = None
+
+        if not results.empty and "book_id" in results.columns:
+            book_ids = results["book_id"].dropna().astype(str).tolist()
+
+            if book_ids:
+                batch = feedback_store.create_recommendation_batch(
+                    book_ids=book_ids,
+                    source="cold_start",
+                    model_version="goodbooks-v2-v1",
+                )
+
         return {
             "preferences": request.preferences,
+            "recommendation_id": (
+                batch["recommendation_id"] if batch else None
+            ),
             "count": len(results),
             "recommendations": results.astype(object).where(
-    results.notna(), None
-).to_dict(orient="records"),
+                results.notna(), None
+            ).to_dict(orient="records"),
         }
 
     except ValueError as exc:
@@ -149,7 +186,46 @@ def get_cold_start_recommendations(request: ColdStartRequest):
             detail=str(exc),
         ) from exc
 
+@app.post("/feedback", status_code=201)
+def submit_feedback(request: FeedbackRequest):
+    feedback_store = getattr(app.state, "feedback_store", None)
 
+    if feedback_store is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Feedback storage is not available.",
+        )
+
+    batch = feedback_store.get_recommendation_batch(
+        request.recommendation_id
+    )
+
+    if batch is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Unknown recommendation ID.",
+        )
+
+    try:
+        event = feedback_store.add_feedback(
+            recommendation_id=request.recommendation_id,
+            book_id=request.book_id,
+            feedback_type=request.feedback_type,
+            source=batch["source"],
+            model_version=batch["model_version"],
+            rating=request.rating,
+            session_id=request.session_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
+    return {
+        "status": "accepted",
+        "feedback": event,
+    }
 
 @app.post("/recommendations/storygraph")
 def get_storygraph_recommendations(request: StoryGraphRequest):
