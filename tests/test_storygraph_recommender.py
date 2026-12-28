@@ -227,3 +227,35 @@ def test_identifies_book_collections(title):
 def test_preserves_individual_books(title):
     assert not _is_collection_title(title)
 
+
+def test_excludes_alternate_editions_of_read_books(mapping):
+    recommender = FakeRecommender()
+    recommender.books = pd.DataFrame({
+        "book_id": ["1", "2", "3", "4", "5"],
+        "title": [
+            "Alice's Adventures in Wonderland",
+            "Negative history",
+            "Alice in Wonderland",
+            "Negative candidate",
+            "Mixed candidate",
+        ],
+        "original_title": [None] * 5,
+        "authors": [
+            "Lewis Carroll",
+            "Negative Author",
+            "Lewis Carroll",
+            "Negative Author",
+            "Mixed Author",
+        ],
+    })
+
+    mapping = mapping.copy()
+    mapping.loc[0, "storygraph_title"] = (
+        "Alice's Adventures in Wonderland"
+    )
+    mapping.loc[0, "storygraph_author"] = "Lewis Carroll"
+
+    profile = StoryGraphProfile(recommender, mapping)
+
+    assert 0 in profile.excluded_indices
+    assert 2 in profile.excluded_indices

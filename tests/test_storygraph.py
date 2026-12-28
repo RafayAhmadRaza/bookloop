@@ -4,8 +4,10 @@ from bookloop.data.storygraph import (
     match_storygraph,
     normalize_isbn,
     normalize_title,
+    find_related_catalogue_books
 )
 
+import pytest
 
 def test_isbn_normalization():
     expected = "9780306406157"
@@ -170,3 +172,82 @@ def test_storygraph_matching_from_dataframes():
     assert result.iloc[0]["match_status"] == "matched"
     assert result.iloc[0]["goodbooks_book_id"] == 1
     assert result.iloc[0]["match_method"] == "title"
+
+
+
+def test_finds_related_alice_catalogue_entries():
+    catalogue = pd.DataFrame([
+        {
+            "book_id": 229,
+            "title": "Alice's Adventures in Wonderland & Through the Looking-Glass",
+            "original_title": "Alice's Adventures in Wonderland",
+            "authors": "Lewis Carroll, John Tenniel, Martin Gardner",
+        },
+        {
+            "book_id": 257,
+            "title": "Alice in Wonderland",
+            "original_title": None,
+            "authors": "Jane Carruth, Lewis Carroll, Rene Cloke",
+        },
+        {
+            "book_id": 1725,
+            "title": "Alice's Adventures in Wonderland",
+            "original_title": None,
+            "authors": "Lewis Carroll, John Tenniel",
+        },
+        {
+            "book_id": 333,
+            "title": "Still Alice",
+            "original_title": None,
+            "authors": "Lisa Genova",
+        },
+        {
+            "book_id": 500,
+            "title": "The Hunting of the Snark",
+            "original_title": None,
+            "authors": "Lewis Carroll",
+        },
+        {
+    "book_id": 1486,
+    "title": "Through the Looking-Glass, and What Alice Found There",
+    "original_title": None,
+    "authors": "Lewis Carroll, John Tenniel, Peter Glassman",
+},
+    ])
+
+    related = find_related_catalogue_books(
+        "Alice's Adventures in Wonderland",
+        "Lewis Carroll",
+        catalogue,
+    )
+
+    assert related == {229, 257, 1725,1486}
+
+
+def test_related_books_require_shared_author():
+    catalogue = pd.DataFrame([
+        {
+            "book_id": 1,
+            "title": "Alice in Wonderland",
+            "original_title": None,
+            "authors": "Different Author",
+        },
+    ])
+
+    related = find_related_catalogue_books(
+        "Alice's Adventures in Wonderland",
+        "Lewis Carroll",
+        catalogue,
+    )
+
+    assert related == set()
+
+
+def test_related_books_reject_invalid_threshold():
+    with pytest.raises(ValueError):
+        find_related_catalogue_books(
+            "Alice",
+            "Lewis Carroll",
+            pd.DataFrame(),
+            similarity_threshold=0,
+        )

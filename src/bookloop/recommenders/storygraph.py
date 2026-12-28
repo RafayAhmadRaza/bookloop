@@ -7,7 +7,8 @@ import re
 
 import numpy as np
 import pandas as pd
-from bookloop.data.storygraph import normalize_title
+from bookloop.data.storygraph import (normalize_title,
+find_related_catalogue_books)
 
 def _book_id(value: object) -> str | None:
     """Normalize numeric book IDs read from CSV files."""
@@ -182,6 +183,18 @@ class StoryGraphProfile:
             status = str(row["read_status"]).strip().casefold()
             if status != "read":
                 continue
+
+            # Exclude likely alternate editions of books already read.
+            related_book_ids = find_related_catalogue_books(
+                title,
+                row.get("storygraph_author"),
+                self.recommender.books,
+            )
+
+            for related_id in related_book_ids:
+                index = self.book_to_index.get(str(related_id))
+                if index is not None:
+                    self.excluded_indices.add(index)
 
             rating = pd.to_numeric(
                 row["star_rating"], errors="coerce"

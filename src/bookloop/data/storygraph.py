@@ -17,6 +17,11 @@ MANUAL_OVERRIDES = {
     "alice s adventures in wonderland": 1725,
 }
 
+RELATED_TITLE_OVERRIDES = {
+    "alice s adventures in wonderland": {
+        "through the looking glass and what alice found there",
+    },
+}
 
 def normalize_title(value: object) -> str:
     """Normalize a title for conservative exact matching."""
@@ -101,6 +106,73 @@ def _author_tokens(value: object) -> set[str]:
         if normalize_author(part)
     }
 
+
+def find_related_catalogue_books(
+    title: object,
+    authors: object,
+    catalogue: pd.DataFrame,
+    similarity_threshold: float = 0.60,
+) -> set[int]:
+    """Find likely alternate catalogue entries for a known book."""
+    normalized_title = normalize_title(title)
+    source_authors = _author_tokens(authors)
+
+    if not normalized_title or not source_authors:
+        return set()
+
+    if not 0.0 < similarity_threshold <= 1.0:
+        raise ValueError("similarity_threshold must be in (0, 1].")
+
+    title_tokens = {
+        token for token in normalized_title.split() if token != "s"
+    }
+
+    normalized_related_titles = {
+        normalize_title(related_title)
+        for related_title in RELATED_TITLE_OVERRIDES.get(
+            normalized_title, set()
+        )
+    }
+
+    related_ids = set()
+
+    for _, book in catalogue.iterrows():
+        catalogue_authors = _author_tokens(book.get("authors"))
+
+        if not source_authors.intersection(catalogue_authors):
+            continue
+
+        candidate_titles = {
+            normalize_title(book.get(column))
+            for column in ("title", "original_title")
+        }
+        candidate_titles.discard("")
+
+        # Check explicitly verified alternate titles first.
+        if candidate_titles.intersection(normalized_related_titles):
+            related_ids.add(int(book["book_id"]))
+            continue
+
+        # Otherwise, use conservative title-token similarity.
+        for candidate_title in candidate_titles:
+            candidate_tokens = {
+                token
+                for token in candidate_title.split()
+                if token != "s"
+            }
+
+            if not candidate_tokens:
+                continue
+
+            intersection = len(title_tokens & candidate_tokens)
+            union = len(title_tokens | candidate_tokens)
+            similarity = intersection / union
+
+            if similarity >= similarity_threshold:
+                related_ids.add(int(book["book_id"]))
+                break
+
+    return related_ids
 
 def _build_indexes(goodbooks: pd.DataFrame):
     isbn_index: dict[str, list[int]] = {}

@@ -12,7 +12,7 @@ data/raw/
 
 # Generated model artifacts
 artifacts/candidates/
-
+artifacts/storygraph/
 # Local tracking state
 tracking/*.db
 tracking/*.db-*
