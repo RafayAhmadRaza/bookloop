@@ -17,15 +17,32 @@ class HybridRecommender:
         artifact_dir: str | Path = "artifacts/production/hybrid",
         cf_weight: float = 0.6,
         content_weight: float = 0.4,
+        feedback_scores_path: str | Path | None = None,
+        feedback_weight: float = 0.0,
     ):
         if not np.isclose(cf_weight + content_weight, 1.0):
             raise ValueError("CF and content weights must sum to 1.")
 
+        if not 0.0 <= feedback_weight < 1.0:
+            raise ValueError("feedback_weight must be between 0 and 1.")
+
+        if feedback_weight > 0 and feedback_scores_path is None:
+            raise ValueError(
+                "feedback_scores_path is required when feedback_weight is enabled."
+            )
+
         self.artifact_dir = Path(artifact_dir)
         self.cf_weight = cf_weight
         self.content_weight = content_weight
+        self.feedback_scores_path = (
+            Path(feedback_scores_path)
+            if feedback_scores_path is not None
+            else None
+        )
+        self.feedback_weight = feedback_weight
 
         self._load_artifacts()
+        self._load_feedback_scores()
 
     def _load_artifacts(self):
         """Load trained matrices, mappings and book metadata."""
@@ -102,6 +119,67 @@ class HybridRecommender:
             set(self.books["id"].astype(str))
         ):
             raise ValueError("Book mapping and metadata IDs do not match.")
+    def _load_feedback_scores(self):
+        """Load feedback scores and align them with production book indices."""
+
+        self.feedback_scores = None
+
+        if self.feedback_scores_path is None:
+            return
+
+        if not self.feedback_scores_path.is_file():
+            raise FileNotFoundError(
+                f"Feedback scores not found: {self.feedback_scores_path}"
+            )
+
+        scores = pd.read_csv(self.feedback_scores_path)
+
+        required_columns = {"book_id", "preference_score"}
+        missing_columns = required_columns - set(scores.columns)
+
+        if missing_columns:
+            raise ValueError(
+                f"Feedback scores missing columns: {sorted(missing_columns)}"
+            )
+
+        scores["book_id"] = scores["book_id"].astype(str)
+
+        if scores["book_id"].duplicated().any():
+            raise ValueError("Feedback scores contain duplicate book IDs.")
+
+        scores["preference_score"] = pd.to_numeric(
+            scores["preference_score"],
+            errors="coerce",
+        )
+
+        if not np.isfinite(scores["preference_score"]).all():
+            raise ValueError("Feedback scores contain non-finite values.")
+
+        if not scores["preference_score"].between(0, 1).all():
+            raise ValueError("Feedback scores must be between 0 and 1.")
+
+        score_lookup = scores.set_index("book_id")["preference_score"]
+
+        production_ids = set(self.idx_to_book.values())
+        feedback_ids = set(score_lookup.index)
+
+        missing_ids = production_ids - feedback_ids
+        extra_ids = feedback_ids - production_ids
+
+        if missing_ids or extra_ids:
+            raise ValueError(
+                "Feedback and production catalogues do not match. "
+                f"Missing: {len(missing_ids)}, extra: {len(extra_ids)}"
+            )
+
+        self.feedback_scores = np.array(
+            [
+                score_lookup[self.idx_to_book[index]]
+                for index in range(len(self.idx_to_book))
+            ],
+            dtype=np.float64,
+        )
+
 
     @staticmethod
     def _normalize(scores: np.ndarray) -> np.ndarray:
@@ -139,10 +217,17 @@ class HybridRecommender:
         cf_scores = self._normalize(cf_scores)
         content_scores = self._normalize(content_scores)
 
-        hybrid_scores = (
+        hybrid_scores = (1.0 - self.feedback_weight) * (
             self.cf_weight * cf_scores
             + self.content_weight * content_scores
         )
+
+        if self.feedback_scores is not None:
+            feedback_scores = self._normalize(self.feedback_scores)
+
+            hybrid_scores += (
+                self.feedback_weight * feedback_scores
+            )
 
         # Exclude previously seen books
         seen_books = self.user_item[user_idx].indices

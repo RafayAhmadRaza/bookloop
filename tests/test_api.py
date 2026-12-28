@@ -1,4 +1,5 @@
-
+from unittest.mock import patch
+from bookloop.api.main import lifespan
 import pytest
 
 from fastapi.testclient import TestClient
@@ -59,6 +60,8 @@ def test_health_endpoint(client):
     assert data["recommender_loaded"] is True
     assert data["goodbooks_v2_loaded"] is True
     assert data["storygraph_profile_loaded"] is True
+    assert data["feedback_scoring_enabled"] is False
+    assert data["feedback_weight"] == 0.0
 
 
 
@@ -431,3 +434,44 @@ def test_submit_feedback_unavailable_storage(client, monkeypatch):
 
     assert response.status_code == 503
     assert "Feedback storage is not available" in response.json()["detail"]
+
+
+
+def test_lifespan_passes_feedback_configuration(monkeypatch):
+    captured = {}
+
+    class FakeRecommender:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+            self.feedback_scores = [0.1]
+            self.feedback_weight = kwargs["feedback_weight"]
+
+    class FakeGoodbooks:
+        pass
+
+    class FakeFeedbackStore:
+        def __init__(self, path):
+            pass
+
+    monkeypatch.setenv(
+        "BOOKLOOP_FEEDBACK_SCORES_PATH",
+        "temporary/feedback.csv",
+    )
+    monkeypatch.setenv("BOOKLOOP_FEEDBACK_WEIGHT", "0.1")
+
+    with (
+        patch("bookloop.api.main.HybridRecommender", FakeRecommender),
+        patch("bookloop.api.main.GoodbooksV2Recommender", FakeGoodbooks),
+        patch("bookloop.api.main.FeedbackStore", FakeFeedbackStore),
+        patch("bookloop.api.main.Path.is_file", return_value=False),):
+        async def run_lifespan():
+            async with lifespan(app):
+                assert app.state.recommender.feedback_weight == 0.1
+
+        import asyncio
+        asyncio.run(run_lifespan())
+
+    assert captured == {
+        "feedback_scores_path": "temporary/feedback.csv",
+        "feedback_weight": 0.1,
+    }

@@ -13,13 +13,25 @@ from bookloop.recommenders.goodbooks_v2 import GoodbooksV2Recommender
 from bookloop.recommenders.storygraph import StoryGraphProfile
 from bookloop.data.storygraph import match_storygraph_data
 from bookloop.data.feedback import FeedbackStore
-
+import os
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Load recommenders and feedback storage when the API starts."""
-    app.state.recommender = HybridRecommender()
+
+    feedback_scores_path = os.getenv(
+    "BOOKLOOP_FEEDBACK_SCORES_PATH"
+)
+
+    feedback_weight = float(
+        os.getenv("BOOKLOOP_FEEDBACK_WEIGHT", "0.0")
+    )
+
+    app.state.recommender = HybridRecommender(
+        feedback_scores_path=feedback_scores_path,
+        feedback_weight=feedback_weight,
+    )
     app.state.goodbooks_v2 = GoodbooksV2Recommender()
     app.state.feedback_store = FeedbackStore(
         Path("artifacts/feedback/feedback.sqlite3")
@@ -82,7 +94,11 @@ def health():
     recommender = getattr(app.state, "recommender", None)
     goodbooks_v2 = getattr(app.state, "goodbooks_v2", None)
     storygraph_profile = getattr(app.state, "storygraph_profile", None)
-
+    feedback_enabled = (
+        recommender is not None
+        and recommender.feedback_scores is not None
+        and recommender.feedback_weight > 0
+    )
     return {
         "status": (
             "healthy"
@@ -92,6 +108,10 @@ def health():
         "recommender_loaded": recommender is not None,
         "goodbooks_v2_loaded": goodbooks_v2 is not None,
         "storygraph_profile_loaded": storygraph_profile is not None,
+        "feedback_scoring_enabled":feedback_enabled,
+        "feedback_weight":(
+            recommender.feedback_weight if recommender is not None else None
+        )
     }
 
 
@@ -121,7 +141,8 @@ def get_recommendations(
             batch = feedback_store.create_recommendation_batch(
                 book_ids=results["id"].astype(str).tolist(),
                 source="hybrid",
-                model_version="hybrid-v1",
+                model_version="hybrid-v1+feedback"
+                if recommender.feedback_weight>0 else "hybrid-v1"
             )
 
         return {

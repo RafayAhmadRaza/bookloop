@@ -1,5 +1,7 @@
 import pytest
-
+import numpy as np
+import pandas as pd
+from scipy.sparse import csr_matrix, save_npz
 from bookloop.recommenders import HybridRecommender
 
 
@@ -8,6 +10,51 @@ def recommender():
     """Load the production recommender once for the test module."""
     return HybridRecommender()
 
+@pytest.fixture
+def small_recommender(tmp_path):
+    """Build a small recommender with deterministic artifacts."""
+
+    artifact_dir = tmp_path / "hybrid"
+    artifact_dir.mkdir()
+
+    (artifact_dir / "user_to_idx.json").write_text(
+        '{"1": 0}',
+        encoding="utf-8",
+    )
+    (artifact_dir / "book_to_idx.json").write_text(
+        '{"101": 0, "102": 1, "103": 2}',
+        encoding="utf-8",
+    )
+
+    save_npz(
+        artifact_dir / "user_item_matrix.npz",
+        csr_matrix([[1, 0, 0]]),
+    )
+    save_npz(
+        artifact_dir / "item_similarity.npz",
+        csr_matrix(np.eye(3)),
+    )
+    save_npz(
+        artifact_dir / "content_profiles.npz",
+        csr_matrix([[1.0, 0.0]]),
+    )
+    save_npz(
+        artifact_dir / "book_tfidf_matrix.npz",
+        csr_matrix([
+            [1.0, 0.0],
+            [0.0, 1.0],
+            [0.5, 0.5],
+        ]),
+    )
+
+    pd.DataFrame({
+        "id": [101, 102, 103],
+        "title": ["Book A", "Book B", "Book C"],
+        "authors": ["Author A", "Author B", "Author C"],
+        "average_rating": [4.0, 4.1, 4.2],
+    }).to_csv(artifact_dir / "books_metadata.csv", index=False)
+
+    return artifact_dir
 
 def test_recommender_loads(recommender):
     assert recommender.user_item.shape == (51291, 10000)
@@ -68,3 +115,111 @@ def test_invalid_top_n_raises_error(recommender, top_n):
 def test_invalid_weights_raise_error():
     with pytest.raises(ValueError, match="weights must sum to 1"):
         HybridRecommender(cf_weight=0.7, content_weight=0.4)
+    
+
+def test_feedback_scores_align_by_book_id(small_recommender, tmp_path):
+    scores_path = tmp_path / "feedback.csv"
+
+    # Deliberately use a different row order.
+    pd.DataFrame({
+        "book_id": [103, 101, 102],
+        "preference_score": [0.9, 0.2, 0.5],
+    }).to_csv(scores_path, index=False)
+
+    recommender = HybridRecommender(
+        artifact_dir=small_recommender,
+        feedback_scores_path=scores_path,
+        feedback_weight=0.1,
+    )
+
+    assert np.allclose(
+        recommender.feedback_scores,
+        [0.2, 0.5, 0.9],
+    )
+
+
+def test_feedback_scores_reject_missing_book_ids(small_recommender, tmp_path):
+    scores_path = tmp_path / "feedback.csv"
+
+    pd.DataFrame({
+        "book_id": [101, 102],
+        "preference_score": [0.2, 0.5],
+    }).to_csv(scores_path, index=False)
+
+    with pytest.raises(ValueError, match="catalogues do not match"):
+        HybridRecommender(
+            artifact_dir=small_recommender,
+            feedback_scores_path=scores_path,
+            feedback_weight=0.1,
+        )
+
+
+def test_feedback_scores_reject_duplicate_book_ids(small_recommender, tmp_path):
+    scores_path = tmp_path / "feedback.csv"
+
+    pd.DataFrame({
+        "book_id": [101, 101, 102, 103],
+        "preference_score": [0.2, 0.3, 0.5, 0.9],
+    }).to_csv(scores_path, index=False)
+
+    with pytest.raises(ValueError, match="duplicate book IDs"):
+        HybridRecommender(
+            artifact_dir=small_recommender,
+            feedback_scores_path=scores_path,
+            feedback_weight=0.1,
+        )
+
+
+def test_feedback_scores_reject_invalid_values(small_recommender, tmp_path):
+    scores_path = tmp_path / "feedback.csv"
+
+    pd.DataFrame({
+        "book_id": [101, 102, 103],
+        "preference_score": [0.2, float("nan"), 0.9],
+    }).to_csv(scores_path, index=False)
+
+    with pytest.raises(ValueError, match="non-finite values"):
+        HybridRecommender(
+            artifact_dir=small_recommender,
+            feedback_scores_path=scores_path,
+            feedback_weight=0.1,
+        )
+
+
+def test_feedback_weight_requires_score_path():
+    with pytest.raises(ValueError, match="feedback_scores_path is required"):
+        HybridRecommender(feedback_weight=0.1)
+
+
+def test_feedback_weight_rejects_invalid_values():
+    for weight in [-0.1, 1.0, 1.5]:
+        with pytest.raises(ValueError, match="feedback_weight"):
+            HybridRecommender(feedback_weight=weight)
+
+def test_feedback_scores_influence_ranking_and_exclude_seen_books(
+    small_recommender,
+    tmp_path,
+):
+    scores_path = tmp_path / "feedback.csv"
+
+    pd.DataFrame({
+        "book_id": [101, 102, 103],
+        "preference_score": [1.0, 0.1, 0.9],
+    }).to_csv(scores_path, index=False)
+
+    recommender = HybridRecommender(
+        artifact_dir=small_recommender,
+        feedback_scores_path=scores_path,
+        feedback_weight=0.8,
+    )
+
+    results = recommender.recommend(user_id=1, top_n=2)
+
+    # Book 101 was already seen.
+    assert "101" not in set(results["id"].astype(str))
+
+    # Feedback favours book 103 over book 102.
+    assert results.iloc[0]["id"] == 103
+    assert results.iloc[1]["id"] == 102
+
+    assert results["score"].is_monotonic_decreasing
