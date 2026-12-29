@@ -276,3 +276,52 @@ def test_recommend_excludes_additional_book_ids(recommender):
     )
 
     assert excluded_book_id not in results["id"].astype(str).tolist()
+
+
+def test_personal_feedback_scores_favour_similar_books(small_recommender):
+    recommender = HybridRecommender(artifact_dir=small_recommender)
+
+    scores = recommender._personal_feedback_scores([
+        {"book_id": "101", "feedback_type": "like"},
+    ])
+
+    assert scores.shape == (3,)
+    assert scores[0] == pytest.approx(1.0)
+    assert scores[2] > scores[1]
+    assert np.all(scores >= 0)
+    assert np.all(scores <= 1)
+
+
+def test_personal_feedback_scores_account_for_negative_feedback(
+    small_recommender,
+):
+    recommender = HybridRecommender(artifact_dir=small_recommender)
+
+    scores = recommender._personal_feedback_scores([
+        {"book_id": "101", "feedback_type": "like"},
+        {"book_id": "102", "feedback_type": "dislike"},
+    ])
+
+    assert scores[0] > scores[1]
+    assert scores[2] == pytest.approx(0.0)
+
+
+def test_personal_feedback_scores_ignore_read_and_unknown_books(
+    small_recommender,
+):
+    recommender = HybridRecommender(artifact_dir=small_recommender)
+
+    scores = recommender._personal_feedback_scores([
+        {"book_id": "101", "feedback_type": "read"},
+        {"book_id": "999", "feedback_type": "like"},
+    ])
+
+    assert scores is None
+
+
+def test_personal_feedback_scores_return_none_for_empty_events(
+    small_recommender,
+):
+    recommender = HybridRecommender(artifact_dir=small_recommender)
+
+    assert recommender._personal_feedback_scores([]) is None

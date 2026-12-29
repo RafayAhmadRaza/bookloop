@@ -471,3 +471,69 @@ def test_feedback_summary(store):
     assert summary["by_source"] == {"hybrid": 3}
     assert summary["by_model_version"] == {"hybrid-v1": 3}
     assert summary["average_rating"] == 3.5
+
+
+def test_recommendation_batch_stores_user_id(store):
+    batch = store.create_recommendation_batch(
+        book_ids=["123"],
+        source="hybrid",
+        model_version="hybrid-v1",
+        user_id=42,
+    )
+
+    with store._connect() as connection:
+        row = connection.execute(
+            """
+            SELECT user_id
+            FROM recommendation_batches
+            WHERE recommendation_id = ?
+            """,
+            (batch["recommendation_id"],),
+        ).fetchone()
+
+    assert row["user_id"] == "42"
+
+
+def test_recommendation_batch_allows_missing_user_id(store):
+    batch = store.create_recommendation_batch(
+        book_ids=["123"],
+        source="hybrid",
+        model_version="hybrid-v1",
+    )
+
+    assert batch["user_id"] is None
+
+
+def test_existing_recommendation_batches_get_user_id_column(tmp_path):
+    db_path = tmp_path / "legacy.sqlite3"
+
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            """
+            CREATE TABLE recommendation_batches (
+                recommendation_id TEXT PRIMARY KEY,
+                source TEXT NOT NULL,
+                model_version TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO recommendation_batches
+            VALUES ('legacy-batch', 'hybrid', 'hybrid-v1', '2026-01-01')
+            """
+        )
+
+    store = FeedbackStore(db_path)
+
+    with store._connect() as connection:
+        row = connection.execute(
+            """
+            SELECT user_id
+            FROM recommendation_batches
+            WHERE recommendation_id = 'legacy-batch'
+            """
+        ).fetchone()
+
+    assert row["user_id"] is None

@@ -915,3 +915,110 @@ def test_reading_history_does_not_affect_other_users(
     ]
 
     assert after_ids == baseline_ids
+
+
+def test_recommendations_pass_only_requesting_users_feedback(
+    client,
+    isolated_feedback_store,
+    monkeypatch,
+):
+    store = isolated_feedback_store
+
+    user_1_batch = store.create_recommendation_batch(
+        book_ids=["101"],
+        source="hybrid",
+        model_version="hybrid-v1",
+        user_id=1,
+    )
+    user_2_batch = store.create_recommendation_batch(
+        book_ids=["102"],
+        source="hybrid",
+        model_version="hybrid-v1",
+        user_id=2,
+    )
+
+    store.add_feedback(
+        recommendation_id=user_1_batch["recommendation_id"],
+        book_id="101",
+        feedback_type="like",
+        source="hybrid",
+        model_version="hybrid-v1",
+    )
+    store.add_feedback(
+        recommendation_id=user_2_batch["recommendation_id"],
+        book_id="102",
+        feedback_type="dislike",
+        source="hybrid",
+        model_version="hybrid-v1",
+    )
+
+    received_feedback = {}
+    recommender = app.state.recommender
+    original_recommend = recommender.recommend
+
+    def track_recommend(*args, **kwargs):
+        received_feedback[kwargs["user_id"]] = kwargs["feedback_events"]
+        return original_recommend(*args, **kwargs)
+
+    monkeypatch.setattr(recommender, "recommend", track_recommend)
+
+    response_1 = client.get("/recommendations/1")
+    response_2 = client.get("/recommendations/2")
+
+    assert response_1.status_code == 200
+    assert response_2.status_code == 200
+
+    assert [
+        event["feedback_type"]
+        for event in received_feedback[1]
+    ] == ["like"]
+
+    assert [
+        event["feedback_type"]
+        for event in received_feedback[2]
+    ] == ["dislike"]
+
+    assert received_feedback[1][0]["book_id"] == "101"
+    assert received_feedback[2][0]["book_id"] == "102"
+
+def test_recommendations_fall_back_with_insufficient_feedback(
+    client,
+    isolated_feedback_store,
+    monkeypatch,
+):
+    store = isolated_feedback_store
+
+    batch = store.create_recommendation_batch(
+        book_ids=["101"],
+        source="hybrid",
+        model_version="hybrid-v1",
+        user_id=1,
+    )
+
+    store.add_feedback(
+        recommendation_id=batch["recommendation_id"],
+        book_id="101",
+        feedback_type="like",
+        source="hybrid",
+        model_version="hybrid-v1",
+    )
+
+    recommender = app.state.recommender
+
+    baseline = recommender.recommend(
+        user_id=1,
+        top_n=10,
+        exclude_book_ids=set(),
+        feedback_events=[],
+    )
+
+    response = client.get("/recommendations/1")
+
+    assert response.status_code == 200
+
+    actual = pd.DataFrame(response.json()["recommendations"])
+
+    assert actual["id"].tolist() == baseline["id"].tolist()
+    assert actual["score"].tolist() == pytest.approx(
+        baseline["score"].tolist()
+    )

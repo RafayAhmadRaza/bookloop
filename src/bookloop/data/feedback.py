@@ -1,4 +1,3 @@
-
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
@@ -89,6 +88,7 @@ class FeedbackStore:
                 """
                 CREATE TABLE IF NOT EXISTS recommendation_batches (
                     recommendation_id TEXT PRIMARY KEY,
+                    user_id TEXT,
                     source TEXT NOT NULL
                         CHECK (source IN ('hybrid', 'cold_start')),
                     model_version TEXT NOT NULL,
@@ -96,6 +96,18 @@ class FeedbackStore:
                 )
                 """
             )
+            batch_columns = {
+                row["name"]
+                for row in connection.execute(
+                    "PRAGMA table_info(recommendation_batches)"
+                ).fetchall()
+            }
+
+            if "user_id" not in batch_columns:
+                connection.execute(
+                    "ALTER TABLE recommendation_batches "
+                    "ADD COLUMN user_id TEXT"
+                )
 
             connection.execute(
                 """
@@ -125,6 +137,7 @@ class FeedbackStore:
         book_ids: list[str],
         source: str,
         model_version: str,
+        user_id: int | str | None = None,
     ) -> dict:
         """Record a recommendation response and its recommended books."""
 
@@ -149,8 +162,15 @@ class FeedbackStore:
         if len(set(book_ids)) != len(book_ids):
             raise ValueError("Duplicate book IDs are not allowed.")
 
+        if user_id is not None:
+            user_id = str(user_id).strip()
+
+            if not user_id:
+                raise ValueError("User ID cannot be empty")
+
         batch = {
             "recommendation_id": str(uuid4()),
+            "user_id":user_id,
             "source": source,
             "model_version": model_version,
             "created_at": datetime.now(timezone.utc).isoformat(),
@@ -162,12 +182,14 @@ class FeedbackStore:
                 """
                 INSERT INTO recommendation_batches (
                     recommendation_id,
+                    user_id,
                     source,
                     model_version,
                     created_at
                 )
                 VALUES (
                     :recommendation_id,
+                    :user_id,
                     :source,
                     :model_version,
                     :created_at
@@ -554,3 +576,44 @@ class FeedbackStore:
                 for row in by_day
             },
         }
+
+
+    def get_user_feedback_events(
+        self,
+        user_id: int | str,
+    ) -> list[dict]:
+        """Retrieve preference feedback belonging to one user."""
+
+        if user_id is None or not str(user_id).strip():
+            raise ValueError("User ID cannot be empty.")
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT
+                    batches.user_id AS user_id,
+                    events.event_id,
+                    events.recommendation_id,
+                    events.book_id,
+                    events.feedback_type,
+                    events.rating,
+                    events.source,
+                    events.model_version,
+                    events.session_id,
+                    events.created_at
+                FROM feedback_events AS events
+                JOIN recommendation_batches AS batches
+                    ON events.recommendation_id =
+                       batches.recommendation_id
+                WHERE batches.user_id = ?
+                  AND events.feedback_type IN (
+                      'like',
+                      'dislike',
+                      'not_interested'
+                  )
+                ORDER BY events.created_at ASC
+                """,
+                (str(user_id).strip(),),
+            ).fetchall()
+
+        return [dict(row) for row in rows]

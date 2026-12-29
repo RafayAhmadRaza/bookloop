@@ -253,10 +253,12 @@ def get_recommendations(
         excluded_book_ids = (
             reading_history_store.get_excluded_book_ids(user_id)
         )
+        feedback_events = feedback_store.get_user_feedback_events(user_id)
         results = recommender.recommend(
             user_id=user_id,
             top_n=top_n,
-            exclude_book_ids=excluded_book_ids
+            exclude_book_ids=excluded_book_ids,
+            feedback_events=feedback_events
         )
 
         batch = None
@@ -266,7 +268,8 @@ def get_recommendations(
                 book_ids=results["id"].astype(str).tolist(),
                 source="hybrid",
                 model_version="hybrid-v1+feedback"
-                if recommender.feedback_weight>0 else "hybrid-v1"
+                if recommender.feedback_weight>0 else "hybrid-v1",
+                user_id=user_id
             )
 
         return {
