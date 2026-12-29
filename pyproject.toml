@@ -33,3 +33,6 @@ dev = [
     "lab>=8.11",
     "pytest>=9.2.0",
 ]
+
+[project.scripts]
+bookloop = "bookloop.cli:main"

@@ -20,17 +20,32 @@ class HybridRecommender:
         feedback_scores_path: str | Path | None = None,
         feedback_weight: float = 0.0,
     ):
+        if not np.isfinite(cf_weight) or not 0.0 <= cf_weight <= 1.0:
+            raise ValueError("cf_weight must be finite and between 0 and 1.")
+
+        if (
+            not np.isfinite(content_weight)
+            or not 0.0 <= content_weight <= 1.0
+        ):
+            raise ValueError(
+                "content_weight must be finite and between 0 and 1."
+            )
+
         if not np.isclose(cf_weight + content_weight, 1.0):
             raise ValueError("CF and content weights must sum to 1.")
 
-        if not 0.0 <= feedback_weight < 1.0:
-            raise ValueError("feedback_weight must be between 0 and 1.")
+        if (
+            not np.isfinite(feedback_weight)
+            or not 0.0 <= feedback_weight < 1.0
+        ):
+            raise ValueError(
+                "feedback_weight must be finite and between 0 and 1."
+            )
 
         if feedback_weight > 0 and feedback_scores_path is None:
             raise ValueError(
                 "feedback_scores_path is required when feedback_weight is enabled."
             )
-
         self.artifact_dir = Path(artifact_dir)
         self.cf_weight = cf_weight
         self.content_weight = content_weight

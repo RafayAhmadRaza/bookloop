@@ -73,3 +73,42 @@ uv run zenml login --local
 
 # Run PIPELINE
 uv run python runner.py
+
+
+
+# General CLI help
+uv run bookloop --help
+
+# Model lifecycle help
+uv run bookloop model --help
+
+# Inspect the active production model and its configuration
+uv run bookloop model status
+
+# List available production versions
+uv run bookloop model versions
+
+# Promotion help
+uv run bookloop model promote --help
+
+# Rollback help
+uv run bookloop model rollback --help
+
+# Promote a candidate (asks for confirmation)
+uv run bookloop model promote artifacts/candidates/hybrid_serving_test/exported \
+    --cf-weight 0.2 \
+    --content-weight 0.8 \
+    --feedback-weight 0.0
+
+# Promote without an interactive confirmation
+uv run bookloop model promote artifacts/candidates/hybrid_serving_test/exported \
+    --cf-weight 0.2 \
+    --content-weight 0.8 \
+    --feedback-weight 0.0 \
+    --yes
+
+# Roll back to the legacy production version (asks for confirmation)
+uv run bookloop model rollback legacy
+
+# Roll back without an interactive confirmation
+uv run bookloop model rollback legacy --yes

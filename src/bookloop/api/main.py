@@ -1,4 +1,4 @@
-
+import json
 from contextlib import asynccontextmanager
 import io
 from pathlib import Path
@@ -25,16 +25,54 @@ async def lifespan(app: FastAPI):
         "artifacts/production/hybrid",
     )
 
-    cf_weight = float(os.getenv("BOOKLOOP_CF_WEIGHT", "0.6"))
-    content_weight = float(os.getenv("BOOKLOOP_CONTENT_WEIGHT", "0.4"))
-    feedback_scores_path = os.getenv(
-    "BOOKLOOP_FEEDBACK_SCORES_PATH"
-)
+    config_path = Path(artifact_dir) / "model_config.json"
 
+    model_config = {
+        "cf_weight": 0.6,
+        "content_weight": 0.4,
+        "feedback_weight": 0.0,
+    }
+
+    if config_path.is_file():
+        try:
+            model_config = json.loads(config_path.read_text())
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(
+                f"Could not load model configuration: {config_path}"
+            ) from exc
+
+    required_keys = {
+        "cf_weight",
+        "content_weight",
+        "feedback_weight",
+    }
+
+    if not isinstance(model_config, dict) or not required_keys.issubset(
+        model_config
+    ):
+        raise ValueError(
+            f"Invalid model configuration: {config_path}"
+        )
+
+    cf_weight = float(
+        os.getenv("BOOKLOOP_CF_WEIGHT", model_config["cf_weight"])
+    )
+    content_weight = float(
+        os.getenv(
+            "BOOKLOOP_CONTENT_WEIGHT",
+            model_config["content_weight"],
+        )
+    )
     feedback_weight = float(
-        os.getenv("BOOKLOOP_FEEDBACK_WEIGHT", "0.0")
+        os.getenv(
+            "BOOKLOOP_FEEDBACK_WEIGHT",
+            model_config["feedback_weight"],
+        )
     )
 
+    feedback_scores_path = os.getenv(
+        "BOOKLOOP_FEEDBACK_SCORES_PATH"
+    )
     app.state.recommender = HybridRecommender(
     artifact_dir=artifact_dir,
     cf_weight=cf_weight,

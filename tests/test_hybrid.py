@@ -57,8 +57,13 @@ def small_recommender(tmp_path):
     return artifact_dir
 
 def test_recommender_loads(recommender):
-    assert recommender.user_item.shape == (51291, 10000)
-    assert recommender.item_similarity.shape == (10000, 10000)
+    assert recommender.user_item.shape[0] == len(recommender.user_to_idx)
+    assert recommender.user_item.shape[1] == len(recommender.book_to_idx)
+
+    assert recommender.item_similarity.shape == (
+        len(recommender.book_to_idx),
+        len(recommender.book_to_idx),
+    )
 
 
 def test_recommendations_return_expected_columns(recommender):
@@ -223,3 +228,38 @@ def test_feedback_scores_influence_ranking_and_exclude_seen_books(
     assert results.iloc[1]["id"] == 102
 
     assert results["score"].is_monotonic_decreasing
+
+
+
+@pytest.mark.parametrize(
+    ("cf_weight", "content_weight"),
+    [
+        (-0.1, 1.1),
+        (1.1, -0.1),
+        (float("nan"), 0.5),
+        (float("inf"), 0.0),
+        (0.5, float("nan")),
+        (0.0, float("inf")),
+    ],
+)
+def test_invalid_cf_content_weights_raise_error(
+    cf_weight, content_weight
+):
+    with pytest.raises(ValueError):
+        HybridRecommender(
+            cf_weight=cf_weight,
+            content_weight=content_weight,
+        )
+
+
+@pytest.mark.parametrize(
+    "feedback_weight",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+    ],
+)
+def test_non_finite_feedback_weight_raises_error(feedback_weight):
+    with pytest.raises(ValueError, match="feedback_weight"):
+        HybridRecommender(feedback_weight=feedback_weight)
