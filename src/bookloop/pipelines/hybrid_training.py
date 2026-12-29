@@ -738,6 +738,130 @@ def evaluate_test(
     }
 
 
+
+@step(
+    experiment_tracker="bookloop_mlflow",
+    output_materializers=CloudpickleMaterializer,
+)
+def compare_candidate_configurations(
+    datasets: Any,
+    interactions: Any,
+    features: Any,
+    item_similarity: Any,
+    validation_data: Any,
+    random_seed: int,
+) -> Any:
+    """Compare historical and candidate hybrid weights on the same test set."""
+
+    top_k = 10
+    weight_values = [0.6, 0.2]
+
+
+    test_data = prepare_test_evaluation_data(
+        datasets["test_relevant"],
+        random_seed=random_seed,
+        evaluation_user_limit=10_000,
+    )
+
+    selected_user_ids = set(
+        map(int, test_data["final_test_user_ids"])
+    )
+
+    test_relevant_by_user = {
+        int(user_id): relevant_books
+        for user_id, relevant_books in test_data["test_by_user"].items()
+        if int(user_id) in selected_user_ids
+    }
+
+
+
+    _, recommendations_by_weight = evaluate_weight_grid(
+        weight_values=weight_values,
+        evaluation_user_ids=test_data["final_test_user_ids"],
+        relevant_map=test_relevant_by_user,
+        user_to_idx=interactions["user_to_idx"],
+        user_item=interactions["user_item"],
+        item_similarity=item_similarity,
+        item_tfidf=features["content"]["item_tfidf"],
+        book_ids=interactions["book_ids"],
+        popularity=validation_data["popularity"],
+        batch_size=256,
+        top_k=top_k,
+    )
+
+    comparison = evaluate_feedback_recommendations(
+        baseline_recommendations=recommendations_by_weight[0.6],
+        feedback_recommendations=recommendations_by_weight[0.2],
+        relevant_by_user=test_relevant_by_user,
+        book_ids=interactions["book_ids"],
+        catalogue=datasets["books"],
+        item_tfidf=features["content"]["item_tfidf"],
+        top_k=top_k,
+    )
+
+    comparison = comparison.rename(
+        index={
+            "baseline": "historical_weights",
+            "feedback": "candidate_weights",
+        }
+    )
+
+    print("\nHistorical vs candidate weighting comparison:")
+    print(comparison.to_string())
+
+
+    for configuration, metrics in comparison.iterrows():
+        for metric_name, value in metrics.items():
+            if pd.notna(value) and isinstance(
+                value, (int, float, np.number)
+            ):
+                metric_key = (
+                    f"candidate_comparison_{configuration}_{metric_name}"
+                    .lower()
+                    .replace("@", "_at_")
+                )
+
+                mlflow.log_metric(metric_key, float(value))
+
+
+    for metric_name in comparison.columns:
+        historical_value = comparison.loc[
+            "historical_weights", metric_name
+        ]
+        candidate_value = comparison.loc[
+            "candidate_weights", metric_name
+        ]
+
+        if (
+            pd.notna(historical_value)
+            and pd.notna(candidate_value)
+        ):
+            metric_key = (
+                f"candidate_comparison_delta_{metric_name}"
+                .lower()
+                .replace("@", "_at_")
+            )
+
+            mlflow.log_metric(
+                metric_key,
+                float(candidate_value - historical_value),
+            )
+
+
+    mlflow.log_param("comparison_top_k", top_k)
+    mlflow.log_param("comparison_test_user_count", len(selected_user_ids))
+    mlflow.log_param("comparison_feedback_weight", 0.0)
+    mlflow.log_param("historical_cf_weight", 0.6)
+    mlflow.log_param("historical_content_weight", 0.4)
+    mlflow.log_param("candidate_cf_weight", 0.2)
+    mlflow.log_param("candidate_content_weight", 0.8)
+
+    return {
+        "metrics": comparison,
+        "test_users": len(selected_user_ids),
+    }
+
+
 @step(
     experiment_tracker="bookloop_mlflow",
     output_materializers=CloudpickleMaterializer,
@@ -1317,6 +1441,15 @@ def hybrid_training_pipeline(
         item_similarity,
         validation_data,
         tuned_weights,
+        random_seed,
+    )
+
+    comparison_results = compare_candidate_configurations(
+        datasets,
+        interactions,
+        features,
+        item_similarity,
+        validation_data,
         random_seed,
     )
 
