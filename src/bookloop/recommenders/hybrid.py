@@ -205,7 +205,7 @@ class HybridRecommender:
 
         return scores
 
-    def recommend(self, user_id: int | str, top_n: int = 10) -> pd.DataFrame:
+    def recommend(self, user_id: int | str, top_n: int = 10,exclude_book_ids:set[str] | None = None,) -> pd.DataFrame:
         """Generate top-N recommendations for a known user."""
 
         if top_n <= 0:
@@ -244,9 +244,19 @@ class HybridRecommender:
                 self.feedback_weight * feedback_scores
             )
 
-        # Exclude previously seen books
+        # Exclude books already present in the training history.
         seen_books = self.user_item[user_idx].indices
         hybrid_scores[seen_books] = -1
+
+        # Exclude additional user-specific reading history.
+        if exclude_book_ids:
+            excluded_indices = [
+                self.book_to_idx[book_id]
+                for book_id in exclude_book_ids
+                if book_id in self.book_to_idx
+            ]
+
+            hybrid_scores[excluded_indices] = -1
 
         # Retrieve top-N book indices
         top_indices = np.argsort(hybrid_scores)[-top_n:][::-1]

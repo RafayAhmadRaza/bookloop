@@ -9,7 +9,7 @@ import pandas as pd
 
 import sqlite3
 from bookloop.data.feedback import FeedbackStore
-
+from bookloop.data.reading_history import ReadingHistoryStore
 
 
 
@@ -26,6 +26,8 @@ def restore_app_state(client):
         "storygraph_profile": app.state.storygraph_profile,
         "feedback_store": app.state.feedback_store,
         "monitoring_store": app.state.monitoring_store,
+        "reading_history_store": app.state.reading_history_store,
+
     }
 
 
@@ -38,6 +40,18 @@ def restore_app_state(client):
 def isolated_feedback_store(tmp_path, monkeypatch):
     store = FeedbackStore(tmp_path / "feedback.sqlite3")
     monkeypatch.setattr(app.state, "feedback_store", store)
+    return store
+
+@pytest.fixture
+def isolated_reading_history_store(tmp_path, monkeypatch):
+    store = ReadingHistoryStore(
+        tmp_path / "reading_history.sqlite3"
+    )
+    monkeypatch.setattr(
+        app.state,
+        "reading_history_store",
+        store,
+    )
     return store
 
 def test_root_endpoint(client):
@@ -609,6 +623,11 @@ def isolated_monitoring_store(tmp_path, monkeypatch):
     monkeypatch.setattr(app.state, "monitoring_store", store)
     return store
 
+
+
+
+
+
 def test_api_request_is_monitored(client, isolated_monitoring_store):
     response = client.get("/health")
 
@@ -626,6 +645,7 @@ def test_api_request_is_monitored(client, isolated_monitoring_store):
 def test_api_monitoring_uses_route_template(
     client,
     isolated_monitoring_store,
+    isolated_reading_history_store
 ):
     response = client.get("/recommendations/1")
 
@@ -659,3 +679,239 @@ def test_api_request_succeeds_when_monitoring_fails(
 
     assert response.status_code == 200
     assert response.json()["status"] == "healthy"
+
+def test_add_reading_history(
+    client,
+    isolated_reading_history_store,
+):
+    response = client.post(
+        "/reading-history/1",
+        json={
+            "book_id": "book-123",
+            "status": "read",
+        },
+    )
+
+    assert response.status_code == 201
+
+    entry = response.json()["entry"]
+    assert entry["user_id"] == "1"
+    assert entry["book_id"] == "book-123"
+    assert entry["status"] == "read"
+    assert entry["finished_at"] is not None
+
+
+def test_update_reading_history(
+    client,
+    isolated_reading_history_store,
+):
+    client.post(
+        "/reading-history/1",
+        json={
+            "book_id": "book-123",
+            "status": "currently_reading",
+        },
+    )
+
+    response = client.post(
+        "/reading-history/1",
+        json={
+            "book_id": "book-123",
+            "status": "read",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["entry"]["status"] == "read"
+
+    history = isolated_reading_history_store.get_history(1)
+    assert len(history) == 1
+
+
+def test_get_reading_history_with_status_filter(
+    client,
+    isolated_reading_history_store,
+):
+    client.post(
+        "/reading-history/1",
+        json={
+            "book_id": "book-123",
+            "status": "read",
+        },
+    )
+
+    client.post(
+        "/reading-history/1",
+        json={
+            "book_id": "book-456",
+            "status": "currently_reading",
+        },
+    )
+
+    response = client.get(
+        "/reading-history/1?status=read"
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+    assert data["count"] == 1
+    assert data["history"][0]["book_id"] == "book-123"
+
+
+def test_reading_history_user_isolation(
+    client,
+    isolated_reading_history_store,
+):
+    client.post(
+        "/reading-history/1",
+        json={
+            "book_id": "private-book",
+            "status": "read",
+        },
+    )
+
+    response = client.get("/reading-history/2")
+
+    assert response.status_code == 200
+    assert response.json()["count"] == 0
+
+
+def test_delete_reading_history(
+    client,
+    isolated_reading_history_store,
+):
+    client.post(
+        "/reading-history/1",
+        json={
+            "book_id": "book-123",
+            "status": "read",
+        },
+    )
+
+    response = client.delete(
+        "/reading-history/1/book-123"
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "deleted"
+
+    missing = client.delete(
+        "/reading-history/1/book-123"
+    )
+
+    assert missing.status_code == 404
+
+
+def test_reading_history_does_not_create_feedback(
+    client,
+    isolated_reading_history_store,
+    isolated_feedback_store,
+):
+    events_before = isolated_feedback_store.get_feedback_events()
+
+    client.post(
+        "/reading-history/1",
+        json={
+            "book_id": "book-123",
+            "status": "read",
+        },
+    )
+
+    client.post(
+        "/reading-history/1",
+        json={
+            "book_id": "book-123",
+            "status": "currently_reading",
+        },
+    )
+
+    events_after = isolated_feedback_store.get_feedback_events()
+
+    assert events_after == events_before
+    assert events_after == []
+
+
+@pytest.mark.parametrize(
+    "reading_status",
+    ["read", "currently_reading"],
+)
+def test_recommendations_exclude_reading_history(
+    client,
+    isolated_feedback_store,
+    isolated_reading_history_store,
+    reading_status,
+):
+    # Get a book that would normally be recommended.
+    baseline_response = client.get("/recommendations/1")
+
+    assert baseline_response.status_code == 200
+
+    book_id = str(
+        baseline_response.json()["recommendations"][0]["id"]
+    )
+
+    # Add that book to the user's reading history.
+    history_response = client.post(
+        "/reading-history/1",
+        json={
+            "book_id": book_id,
+            "status": reading_status,
+        },
+    )
+
+    assert history_response.status_code == 201
+
+    # Request recommendations again.
+    response = client.get("/recommendations/1")
+
+    assert response.status_code == 200
+
+    recommended_ids = {
+        str(book["id"])
+        for book in response.json()["recommendations"]
+    }
+
+    assert book_id not in recommended_ids
+
+def test_reading_history_does_not_affect_other_users(
+    client,
+    isolated_feedback_store,
+    isolated_reading_history_store,
+):
+    # Capture another user's recommendations first.
+    baseline_response = client.get("/recommendations/2")
+    assert baseline_response.status_code == 200
+
+    baseline_ids = [
+        str(book["id"])
+        for book in baseline_response.json()["recommendations"]
+    ]
+
+    # Add one of user 1's recommended books to user 1's history.
+    user_one_response = client.get("/recommendations/1")
+    assert user_one_response.status_code == 200
+
+    book_id = str(
+        user_one_response.json()["recommendations"][0]["id"]
+    )
+
+    history_response = client.post(
+        "/reading-history/1",
+        json={
+            "book_id": book_id,
+            "status": "read",
+        },
+    )
+    assert history_response.status_code == 201
+
+    # User 2's recommendations should remain unchanged.
+    after_response = client.get("/recommendations/2")
+    assert after_response.status_code == 200
+
+    after_ids = [
+        str(book["id"])
+        for book in after_response.json()["recommendations"]
+    ]
+
+    assert after_ids == baseline_ids

@@ -17,6 +17,7 @@ from bookloop.recommenders.storygraph import StoryGraphProfile
 from bookloop.data.storygraph import match_storygraph_data
 from bookloop.data.feedback import FeedbackStore
 from bookloop.data.monitoring import MonitoringStore
+from bookloop.data.reading_history import ReadingHistoryStore
 
 
 @asynccontextmanager
@@ -91,6 +92,10 @@ async def lifespan(app: FastAPI):
     app.state.monitoring_store = MonitoringStore(
         Path("artifacts/monitoring/monitoring.sqlite3")
     )
+
+    app.state.reading_history_store = ReadingHistoryStore(
+        Path("artifacts/reading_history/reading_history.sqlite3")
+    )
     app.state.storygraph_profile = None
 
     mapping_path = Path("artifacts/storygraph/book_mapping.csv")
@@ -112,6 +117,9 @@ async def lifespan(app: FastAPI):
     app.state.feedback_store = None
     app.state.storygraph_profile = None
     app.state.monitoring_store = None
+    app.state.reading_history_store = None
+
+
 
 app = FastAPI(
     title="BookLoop API",
@@ -178,6 +186,12 @@ class StoryGraphRequest(BaseModel):
     top_n: int = Field(default=10, ge=1, le=100)
 
 
+class ReadingHistoryRequest(BaseModel):
+    book_id: str = Field(min_length=1)
+    status: str
+    started_at: str | None = None
+    finished_at: str | None = None
+
 @app.get("/")
 def root():
     return {
@@ -220,17 +234,29 @@ def get_recommendations(
 ):
     recommender = getattr(app.state, "recommender", None)
     feedback_store = getattr(app.state, "feedback_store", None)
+    reading_history_store = getattr(
+        app.state,
+        "reading_history_store",
+        None,
+    )
 
-    if recommender is None or feedback_store is None:
+    if (
+        recommender is None
+        or feedback_store is None
+        or reading_history_store is None
+    ):
         raise HTTPException(
             status_code=503,
-            detail="Recommender or feedback storage is not available.",
+            detail="Recommender or required storage is not available.",
         )
-
     try:
+        excluded_book_ids = (
+            reading_history_store.get_excluded_book_ids(user_id)
+        )
         results = recommender.recommend(
             user_id=user_id,
             top_n=top_n,
+            exclude_book_ids=excluded_book_ids
         )
 
         batch = None
@@ -249,7 +275,9 @@ def get_recommendations(
                 batch["recommendation_id"] if batch else None
             ),
             "count": len(results),
-            "recommendations": results.to_dict(orient="records"),
+            "recommendations": results.astype(object).where(
+                 results.notna(), None
+                ).to_dict(orient="records"),
         }
 
     except ValueError as exc:
@@ -345,6 +373,101 @@ def submit_feedback(request: FeedbackRequest):
         "status": "accepted",
         "feedback": event,
     }
+
+@app.post("/reading-history/{user_id}", status_code=201)
+def add_reading_history(
+    user_id: int,
+    request: ReadingHistoryRequest,
+):
+    store = getattr(app.state, "reading_history_store", None)
+
+    if store is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Reading history storage is not available.",
+        )
+
+    try:
+        entry = store.add_or_update(
+            user_id=user_id,
+            book_id=request.book_id,
+            status=request.status,
+            started_at=request.started_at,
+            finished_at=request.finished_at,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
+    return {
+        "status": "accepted",
+        "entry": entry,
+    }
+
+
+@app.get("/reading-history/{user_id}")
+def get_reading_history(
+    user_id: int,
+    status: str | None = Query(default=None),
+):
+    store = getattr(app.state, "reading_history_store", None)
+
+    if store is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Reading history storage is not available.",
+        )
+
+    try:
+        history = store.get_history(
+            user_id=user_id,
+            status=status,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
+    return {
+        "count": len(history),
+        "history": history,
+    }
+
+
+@app.delete("/reading-history/{user_id}/{book_id}")
+def delete_reading_history(
+    user_id: int,
+    book_id: str,
+):
+    store = getattr(app.state, "reading_history_store", None)
+
+    if store is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Reading history storage is not available.",
+        )
+
+    try:
+        deleted = store.delete_entry(
+            user_id=user_id,
+            book_id=book_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
+    if not deleted:
+        raise HTTPException(
+            status_code=404,
+            detail="Reading history entry not found.",
+        )
+
+    return {"status": "deleted"}
 
 @app.post("/recommendations/storygraph")
 def get_storygraph_recommendations(request: StoryGraphRequest):

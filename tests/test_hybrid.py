@@ -263,3 +263,16 @@ def test_invalid_cf_content_weights_raise_error(
 def test_non_finite_feedback_weight_raises_error(feedback_weight):
     with pytest.raises(ValueError, match="feedback_weight"):
         HybridRecommender(feedback_weight=feedback_weight)
+
+def test_recommend_excludes_additional_book_ids(recommender):
+    baseline = recommender.recommend(user_id=1, top_n=10)
+
+    excluded_book_id = str(baseline.iloc[0]["id"])
+
+    results = recommender.recommend(
+        user_id=1,
+        top_n=10,
+        exclude_book_ids={excluded_book_id},
+    )
+
+    assert excluded_book_id not in results["id"].astype(str).tolist()
