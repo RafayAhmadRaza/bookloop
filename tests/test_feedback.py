@@ -410,3 +410,64 @@ def test_mark_feedback_events_processed_is_atomic(store):
 
     assert store.get_processed_feedback_event_ids() == set()
 
+
+
+
+def test_feedback_summary_empty(store):
+    summary = store.get_feedback_summary()
+
+    assert summary == {
+        "total_feedback": 0,
+        "by_type": {},
+        "by_source": {},
+        "by_model_version": {},
+        "average_rating": None,
+        "by_day": {},
+        "by_day_type": {},
+    }
+
+
+def test_feedback_summary(store):
+    batch = store.create_recommendation_batch(
+        book_ids=["1", "2", "3"],
+        source="hybrid",
+        model_version="hybrid-v1",
+    )
+
+    store.add_feedback(
+        recommendation_id=batch["recommendation_id"],
+        book_id="1",
+        feedback_type="like",
+        source="hybrid",
+        model_version="hybrid-v1",
+        rating=5,
+    )
+
+    store.add_feedback(
+        recommendation_id=batch["recommendation_id"],
+        book_id="2",
+        feedback_type="dislike",
+        source="hybrid",
+        model_version="hybrid-v1",
+        rating=2,
+    )
+
+    store.add_feedback(
+        recommendation_id=batch["recommendation_id"],
+        book_id="3",
+        feedback_type="read",
+        source="hybrid",
+        model_version="hybrid-v1",
+    )
+
+    summary = store.get_feedback_summary()
+
+    assert summary["total_feedback"] == 3
+    assert summary["by_type"] == {
+        "like": 1,
+        "dislike": 1,
+        "read": 1,
+    }
+    assert summary["by_source"] == {"hybrid": 3}
+    assert summary["by_model_version"] == {"hybrid-v1": 3}
+    assert summary["average_rating"] == 3.5

@@ -1,9 +1,12 @@
+import time
+import os
 import json
-from contextlib import asynccontextmanager
 import io
-from pathlib import Path
-
 import pandas as pd
+
+
+from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, UploadFile, File
 from pydantic import BaseModel, Field
@@ -13,7 +16,7 @@ from bookloop.recommenders.goodbooks_v2 import GoodbooksV2Recommender
 from bookloop.recommenders.storygraph import StoryGraphProfile
 from bookloop.data.storygraph import match_storygraph_data
 from bookloop.data.feedback import FeedbackStore
-import os
+from bookloop.data.monitoring import MonitoringStore
 
 
 @asynccontextmanager
@@ -84,6 +87,10 @@ async def lifespan(app: FastAPI):
     app.state.feedback_store = FeedbackStore(
         Path("artifacts/feedback/feedback.sqlite3")
     )
+
+    app.state.monitoring_store = MonitoringStore(
+        Path("artifacts/monitoring/monitoring.sqlite3")
+    )
     app.state.storygraph_profile = None
 
     mapping_path = Path("artifacts/storygraph/book_mapping.csv")
@@ -104,6 +111,7 @@ async def lifespan(app: FastAPI):
     app.state.goodbooks_v2 = None
     app.state.feedback_store = None
     app.state.storygraph_profile = None
+    app.state.monitoring_store = None
 
 app = FastAPI(
     title="BookLoop API",
@@ -111,6 +119,48 @@ app = FastAPI(
     version="0.2.0",
     lifespan=lifespan
 )
+
+
+@app.middleware("http")
+async def monitor_requests(request, call_next):
+    started_at = time.perf_counter()
+    status_code = 500
+
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+
+    finally:
+        monitoring_store = getattr(
+            request.app.state,
+            "monitoring_store",
+            None,
+        )
+
+        if monitoring_store is not None:
+            route = request.scope.get("route")
+            endpoint = getattr(
+                route,
+                "path",
+                request.url.path,
+            )
+
+            duration_ms = (
+                time.perf_counter() - started_at
+            ) * 1000
+
+            try:
+                monitoring_store.record_request(
+                    method=request.method,
+                    endpoint=endpoint,
+                    status_code=status_code,
+                    duration_ms=duration_ms,
+                )
+            except Exception:
+                # Monitoring must never break API requests.
+                pass
+
 
 
 class ColdStartRequest(BaseModel):

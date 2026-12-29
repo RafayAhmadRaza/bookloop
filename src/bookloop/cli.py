@@ -77,6 +77,23 @@ def get_model_parser(subparsers):
 
     return model_parser
 
+def get_monitoring_parser(subparsers):
+    monitoring_parser = subparsers.add_parser(
+        "monitoring",
+        help="Inspect production monitoring metrics.",
+    )
+
+    monitoring_commands = monitoring_parser.add_subparsers(
+        dest="monitoring_command",
+        required=True,
+    )
+
+    monitoring_commands.add_parser(
+        "report",
+        help="Show request, feedback, and behaviour metrics.",
+    )
+
+    return monitoring_parser
 
 def show_status(production_dir):
     active = production_dir / "hybrid"
@@ -217,12 +234,35 @@ def rollback_model(args, production_dir):
 
     return 0
 
+def show_monitoring_report():
+    from bookloop.data.feedback import FeedbackStore
+    from bookloop.data.monitoring import MonitoringStore
+
+    monitoring_store = MonitoringStore(
+        Path("artifacts/monitoring/monitoring.sqlite3")
+    )
+    feedback_store = FeedbackStore(
+        Path("artifacts/feedback/feedback.sqlite3")
+    )
+
+    try:
+        report = monitoring_store.get_monitoring_report(
+            feedback_store
+        )
+    except (OSError, ValueError) as exc:
+        print(f"Monitoring report failed: {exc}")
+        return 1
+
+    print("=== BOOKLOOP MONITORING REPORT ===")
+    print(json.dumps(report, indent=2))
+
+    return 0
 
 
 def main():
     parser = argparse.ArgumentParser(
         prog="bookloop",
-        description="BookLoop model lifecycle management.",
+        description="BookLoop model lifecycle and monitoring.",
     )
 
     subparsers = parser.add_subparsers(
@@ -231,21 +271,28 @@ def main():
     )
 
     get_model_parser(subparsers)
+    get_monitoring_parser(subparsers)
 
     args = parser.parse_args()
-    production_dir = DEFAULT_PRODUCTION_DIR
 
-    if args.model_command == "status":
-        return show_status(production_dir)
+    if args.command == "model":
+        production_dir = DEFAULT_PRODUCTION_DIR
 
-    if args.model_command == "versions":
-        return show_versions(production_dir)
+        if args.model_command == "status":
+            return show_status(production_dir)
 
-    if args.model_command == "promote":
-        return promote_model(args, production_dir)
+        if args.model_command == "versions":
+            return show_versions(production_dir)
 
-    if args.model_command == "rollback":
-        return rollback_model(args, production_dir)
+        if args.model_command == "promote":
+            return promote_model(args, production_dir)
+
+        if args.model_command == "rollback":
+            return rollback_model(args, production_dir)
+
+    if args.command == "monitoring":
+        if args.monitoring_command == "report":
+            return show_monitoring_report()
 
     return 1
 

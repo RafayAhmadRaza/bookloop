@@ -25,7 +25,9 @@ def restore_app_state(client):
         "goodbooks_v2": app.state.goodbooks_v2,
         "storygraph_profile": app.state.storygraph_profile,
         "feedback_store": app.state.feedback_store,
+        "monitoring_store": app.state.monitoring_store,
     }
+
 
     yield
 
@@ -598,3 +600,62 @@ def test_lifespan_rejects_invalid_model_configuration(
                 pass
 
         asyncio.run(run_lifespan())
+
+@pytest.fixture
+def isolated_monitoring_store(tmp_path, monkeypatch):
+    from bookloop.data.monitoring import MonitoringStore
+
+    store = MonitoringStore(tmp_path / "monitoring.sqlite3")
+    monkeypatch.setattr(app.state, "monitoring_store", store)
+    return store
+
+def test_api_request_is_monitored(client, isolated_monitoring_store):
+    response = client.get("/health")
+
+    assert response.status_code == 200
+
+    events = isolated_monitoring_store.get_request_events()
+
+    assert len(events) == 1
+    assert events[0]["method"] == "GET"
+    assert events[0]["endpoint"] == "/health"
+    assert events[0]["status_code"] == 200
+    assert events[0]["duration_ms"] >= 0
+
+
+def test_api_monitoring_uses_route_template(
+    client,
+    isolated_monitoring_store,
+):
+    response = client.get("/recommendations/1")
+
+    assert response.status_code == 200
+
+    events = isolated_monitoring_store.get_request_events()
+
+    recommendation_events = [
+        event for event in events
+        if event["endpoint"] == "/recommendations/{user_id}"
+    ]
+
+    assert len(recommendation_events) == 1
+
+
+def test_api_request_succeeds_when_monitoring_fails(
+    client,
+    isolated_monitoring_store,
+    monkeypatch,
+):
+    def fail_recording(*args, **kwargs):
+        raise OSError("Monitoring database unavailable")
+
+    monkeypatch.setattr(
+        isolated_monitoring_store,
+        "record_request",
+        fail_recording,
+    )
+
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "healthy"

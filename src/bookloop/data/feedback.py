@@ -454,3 +454,103 @@ class FeedbackStore:
             inserted = connection.total_changes - before
 
         return inserted
+
+    def get_feedback_summary(self) -> dict:
+        """Return aggregate feedback statistics without exposing individual events."""
+
+        with self._connect() as connection:
+            total = connection.execute(
+                "SELECT COUNT(*) FROM feedback_events"
+            ).fetchone()[0]
+
+            by_type = connection.execute(
+                """
+                SELECT feedback_type, COUNT(*) AS count
+                FROM feedback_events
+                GROUP BY feedback_type
+                """
+            ).fetchall()
+
+            by_source = connection.execute(
+                """
+                SELECT source, COUNT(*) AS count
+                FROM feedback_events
+                GROUP BY source
+                """
+            ).fetchall()
+
+            by_model_version = connection.execute(
+                """
+                SELECT model_version, COUNT(*) AS count
+                FROM feedback_events
+                GROUP BY model_version
+                """
+            ).fetchall()
+
+            by_day = connection.execute(
+                """
+                SELECT
+                    substr(created_at, 1, 10) AS day,
+                    COUNT(*) AS count
+                FROM feedback_events
+                GROUP BY substr(created_at, 1, 10)
+                ORDER BY day ASC
+                """
+            ).fetchall()
+
+            by_day_type = connection.execute(
+                    """
+                    SELECT
+                        substr(created_at, 1, 10) AS day,
+                        feedback_type,
+                        COUNT(*) AS count
+                    FROM feedback_events
+                    GROUP BY substr(created_at, 1, 10), feedback_type
+                    ORDER BY day ASC
+                    """
+                ).fetchall()
+
+
+            average_rating = connection.execute(
+                """
+                SELECT AVG(rating)
+                FROM feedback_events
+                WHERE rating IS NOT NULL
+                """
+            ).fetchone()[0]
+
+        return {
+            "total_feedback": total,
+            "by_type": {
+                row["feedback_type"]: row["count"]
+                for row in by_type
+            },
+            "by_source": {
+                row["source"]: row["count"]
+                for row in by_source
+            },
+            "by_model_version": {
+                row["model_version"]: row["count"]
+                for row in by_model_version
+            },
+            "average_rating": (
+                round(average_rating, 2)
+                if average_rating is not None
+                else None
+            ),
+            "by_day": {
+                row["day"]: row["count"]
+                for row in by_day
+            },
+
+            "by_day_type": {
+                row["day"]: {
+                    **{
+                        item["feedback_type"]: item["count"]
+                        for item in by_day_type
+                        if item["day"] == row["day"]
+                    }
+                }
+                for row in by_day
+            },
+        }

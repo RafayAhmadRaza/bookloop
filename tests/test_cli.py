@@ -247,3 +247,73 @@ def test_cli_promote_yes_skips_confirmation(production_environment):
                 assert main() == 0
 
     promote.assert_called_once()
+
+
+def test_cli_monitoring_report_success(capsys, tmp_path, monkeypatch):
+    from bookloop.data.feedback import FeedbackStore
+    from bookloop.data.monitoring import MonitoringStore
+
+    monkeypatch.chdir(tmp_path)
+
+    monitoring_store = MonitoringStore(
+        Path("artifacts/monitoring/monitoring.sqlite3")
+    )
+    feedback_store = FeedbackStore(
+        Path("artifacts/feedback/feedback.sqlite3")
+    )
+
+    monitoring_store.record_request(
+        "GET", "/health", 200, 12.5
+    )
+
+    with patch(
+        "sys.argv",
+        ["bookloop", "monitoring", "report"],
+    ):
+        assert main() == 0
+
+    output = capsys.readouterr().out
+    report = json.loads(
+        output.split("=== BOOKLOOP MONITORING REPORT ===\n", 1)[1]
+    )
+
+    assert report["requests"]["total_requests"] == 1
+    assert report["feedback"]["total_feedback"] == 0
+    assert "behavior_changes" in report
+
+
+def test_cli_monitoring_report_empty_database(capsys, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    with patch(
+        "sys.argv",
+        ["bookloop", "monitoring", "report"],
+    ):
+        assert main() == 0
+
+    output = capsys.readouterr().out
+
+    assert "BOOKLOOP MONITORING REPORT" in output
+    assert '"total_requests": 0' in output
+    assert '"total_feedback": 0' in output
+
+
+def test_cli_monitoring_report_failure(capsys, monkeypatch):
+    from bookloop.data.monitoring import MonitoringStore
+
+    def raise_error(*args, **kwargs):
+        raise OSError("database unavailable")
+
+    monkeypatch.setattr(
+        MonitoringStore,
+        "get_monitoring_report",
+        raise_error,
+    )
+
+    with patch(
+        "sys.argv",
+        ["bookloop", "monitoring", "report"],
+    ):
+        assert main() == 1
+
+    assert "database unavailable" in capsys.readouterr().out

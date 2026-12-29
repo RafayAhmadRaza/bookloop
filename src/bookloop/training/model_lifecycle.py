@@ -87,7 +87,7 @@ def initialize_production_versions(
         # preserve the original production dirctory for recovery.
 
 
-       return legacy_dir
+        return legacy_dir
 
     finally:
         if staging_dir.exists():
