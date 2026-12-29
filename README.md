@@ -1,10 +1,10 @@
 # BookLoop
 
-**A hybrid book recommendation system with collaborative filtering, content-based recommendation, cold-start support, and an end-to-end MLOps training pipeline.**
+**A hybrid book recommendation system with collaborative filtering, content-based recommendation, cold-start support, and an end-to-end MLOps training and model lifecycle pipeline.**
 
-BookLoop combines user-item interaction patterns with book content features to generate personalized recommendations. It also supports preference-based recommendations for new users, StoryGraph integration, recommendation feedback collection, feedback-driven candidate training, and experiment tracking.
+BookLoop combines user-item interaction patterns with book content features to generate personalized recommendations. It also supports preference-based recommendations for new users, StoryGraph integration, recommendation feedback collection, independent reading history, feedback-driven candidate training, and experiment tracking.
 
-The project emphasizes reproducible training, independent evaluation, artifact integrity, and separation between candidate and production models.
+The project emphasizes reproducible training, independent evaluation, artifact integrity, controlled model promotion and rollback, production monitoring, and separation between candidate and production models.
 
 ## Architecture
 
@@ -20,6 +20,7 @@ flowchart TB
         ColdStart["Cold-Start Recommender"]
         StoryGraph["StoryGraph Integration"]
         Feedback["Feedback Collection"]
+        ReadingHistory["Reading History"]
     end
 
     subgraph Models["Recommendation Models"]
@@ -30,10 +31,12 @@ flowchart TB
     end
 
     subgraph Storage["Local Storage"]
-        Production["Production Model Artifacts"]
+        Production["Versioned Production Models"]
         Candidate["Candidate Model Artifacts"]
         SGData["StoryGraph Mapping"]
-        SQLite[("SQLite Feedback Database")]
+        FeedbackDB[("SQLite Feedback Database")]
+        HistoryDB[("SQLite Reading History Database")]
+        MonitoringDB[("SQLite Monitoring Database")]
     end
 
     User --> Routes
@@ -41,6 +44,7 @@ flowchart TB
     Routes --> ColdStart
     Routes --> StoryGraph
     Routes --> Feedback
+    Routes --> ReadingHistory
 
     Hybrid --> CF
     Hybrid --> Content
@@ -51,12 +55,15 @@ flowchart TB
     Production --> Hybrid
     Candidate --> ColdStart
     SGData --> StoryGraph
-    Feedback --> SQLite
+    Feedback --> FeedbackDB
+    ReadingHistory --> HistoryDB
+    Routes -.-> MonitoringDB
 
     Hybrid --> Routes
     ColdStart --> Routes
     StoryGraph --> Routes
     Feedback --> Routes
+    ReadingHistory --> Routes
     Routes --> User
 ```
 
@@ -124,6 +131,7 @@ For users with known interaction histories, BookLoop combines:
 - **Content-based filtering:** Uses TF-IDF book representations and user content profiles to identify books with relevant features.
 - **Weighted hybrid scoring:** Combines collaborative and content-based scores using configurable weights.
 - **Optional feedback scoring:** Incorporates aggregate preference scores from a separately trained feedback classifier.
+- **Reading-history exclusions:** Excludes books recorded as read or currently being read by the requesting user.
 
 The default serving weights are:
 
@@ -139,7 +147,7 @@ In the latest Goodbooks evaluation, validation selected collaborative filtering 
 
 These validation-selected values are configurable and are not automatically applied to production.
 
-Previously interacted-with books are excluded from recommendations.
+Previously interacted-with books and books in the user's independent reading history are excluded from recommendations.
 
 ### 2. Cold-start recommendations
 
@@ -224,6 +232,36 @@ Feedback scoring is optional and disabled by default. Candidate feedback models 
 
 **Important:** Reading a book is not automatically interpreted as a positive preference. Reading history and recommendation feedback remain separate data sources.
 
+## Independent reading history
+
+BookLoop provides a separate reading-history system for tracking books associated with individual users.
+
+Reading history is persisted in its own SQLite database, independently of recommendation feedback.
+
+Supported statuses:
+
+| Status | Meaning |
+|---|---|
+| `read` | The user has completed the book |
+| `currently_reading` | The user is currently reading the book |
+
+Each entry can also store optional start and completion dates, along with creation and update timestamps.
+
+The reading-history functionality supports:
+
+- Adding reading-history entries.
+- Updating an existing entry.
+- Retrieving a user's history.
+- Filtering entries by status.
+- Deleting entries.
+- Keeping records isolated between users.
+
+Both completed and currently-reading books are excluded from that user's hybrid recommendations.
+
+Reading history does not create feedback events, generate positive training labels, or automatically contribute to shared training datasets.
+
+The separation between reading history and feedback prevents the system from interpreting the act of reading a book as an endorsement.
+
 ## Training and experiment tracking
 
 The training pipeline uses:
@@ -287,6 +325,78 @@ The manifest allows artifact integrity to be checked after saving or transferrin
 
 The manifest is an integrity check, not a digital signature or proof of artifact authenticity.
 
+## Model lifecycle
+
+BookLoop separates candidate model evaluation from production deployment.
+
+The model lifecycle supports:
+
+- Candidate-versus-production evaluation.
+- Versioned production model storage.
+- Explicit candidate promotion.
+- Production model rollback.
+- Artifact integrity validation during lifecycle operations.
+- Inspection of available production model versions.
+
+Promotion is an explicit operation rather than an automatic consequence of training. Previous production versions are retained so that a model can be rolled back.
+
+### Model lifecycle CLI
+
+Inspect the current production model:
+
+```bash
+uv run bookloop model status
+```
+
+List available production versions:
+
+```bash
+uv run bookloop model versions
+```
+
+Promote a candidate:
+
+```bash
+uv run bookloop model promote
+```
+
+Roll back to a previous production version:
+
+```bash
+uv run bookloop model rollback
+```
+
+The promotion and rollback commands use the project's model lifecycle configuration and validation logic. Consult the CLI command options for candidate-specific arguments.
+
+## Production monitoring
+
+BookLoop includes operational monitoring for API requests and recommendation feedback.
+
+Request metrics include:
+
+- Request counts.
+- Successful and unsuccessful responses.
+- Client and server error rates.
+- Average, median, and p95 request latency.
+- Endpoint, HTTP method, and status-code breakdowns.
+- Daily request metrics.
+
+Feedback monitoring includes aggregate feedback counts and breakdowns by feedback type, source, model version, and date.
+
+A heuristic behaviour-change detector compares recent activity with an earlier observation period. It can flag notable changes in request volume, feedback volume, error rate, latency, and feedback-type distribution.
+
+Monitoring is stored in a separate SQLite database. It does not use raw request payloads or user identifiers as monitoring dimensions.
+
+Monitoring failures are designed not to interrupt normal API request handling.
+
+The monitoring report is available through the CLI:
+
+```bash
+uv run bookloop monitoring report
+```
+
+Monitoring indicators are operational and feedback-based proxies. They should not be interpreted as direct measurements of recommendation ranking quality or statistically calibrated drift detection. Offline recommendation evaluation remains the primary method for assessing model quality.
+
 ## API
 
 The API is built with FastAPI.
@@ -300,6 +410,9 @@ The API is built with FastAPI.
 | POST | `/feedback` | Submit recommendation feedback |
 | POST | `/recommendations/storygraph` | StoryGraph profile recommendations |
 | POST | `/recommendations/storygraph/upload` | Upload a StoryGraph CSV and generate recommendations |
+| POST | `/reading-history/{user_id}` | Add or update a reading-history entry |
+| GET | `/reading-history/{user_id}` | Retrieve reading history, optionally filtered by status |
+| DELETE | `/reading-history/{user_id}/{book_id}` | Delete a reading-history entry |
 
 Interactive API documentation is available at `/docs` when the server is running.
 
@@ -332,6 +445,39 @@ The preference values must correspond to supported questionnaire categories.
   "rating": 5,
   "session_id": "optional-session-id"
 }
+```
+
+**Add a reading-history entry**
+
+```http
+POST /reading-history/123
+```
+
+```json
+{
+  "book_id": "your-book-id",
+  "status": "currently_reading",
+  "started_at": "2026-12-01",
+  "finished_at": null
+}
+```
+
+**Retrieve reading history**
+
+```http
+GET /reading-history/123
+```
+
+Filter by status:
+
+```http
+GET /reading-history/123?status=read
+```
+
+**Delete a reading-history entry**
+
+```http
+DELETE /reading-history/123/your-book-id
 ```
 
 ### API configuration
@@ -368,7 +514,7 @@ The API defaults to production artifacts unless explicitly configured otherwise.
 | Sparse computation | SciPy |
 | Pipeline orchestration | ZenML |
 | Experiment tracking | MLflow |
-| Feedback persistence | SQLite |
+| Persistence | SQLite |
 | Testing | pytest, HTTPX |
 | Dependency management | uv |
 
@@ -441,14 +587,14 @@ bookloop/
 ├── src/
 │   └── bookloop/
 │       ├── api/               # FastAPI application and endpoints
-│       ├── data/              # Feedback storage and StoryGraph processing
+│       ├── data/              # Feedback, reading history, monitoring and StoryGraph data
 │       ├── pipelines/         # ZenML training pipelines
 │       ├── recommenders/      # Recommendation algorithms
-│       └── training/          # Data preparation, features and evaluation
+│       └── training/          # Data preparation, evaluation and model lifecycle
 ├── tests/                     # Automated tests
 ├── runner.py                  # Training pipeline entry point
 ├── pyproject.toml             # Project configuration
-└── uv.lock                   # Locked dependencies
+└── uv.lock                    # Locked dependencies
 ```
 
 Generated artifacts, local datasets, experiment tracking state, and private user data are kept outside version control.
@@ -478,16 +624,24 @@ Generated artifacts, local datasets, experiment tracking state, and private user
 - Feedback candidate artifact generation and event checkpointing.
 - Optional feedback-score integration into hybrid recommendations.
 - Feedback-weight validation and recommendation evaluation.
-- Automated tests covering API, recommenders, training, feedback, and artifact validation.
-- Independent candidate loading and API serving validation.
+- Candidate-versus-production evaluation.
+- Versioned production model storage, explicit model promotion, and rollback.
+- Production request and feedback monitoring with CLI reporting.
+- Independent per-user reading history with separate SQLite persistence.
+- Reading-history CRUD API endpoints.
+- Reading-history-based recommendation exclusions.
+- User isolation for reading-history records and recommendations.
+- Automated tests covering API, recommenders, training, feedback, reading history, monitoring, and artifact validation.
 
 ### Planned
 
 - Individualized user-level feedback personalization rather than aggregate book-level preference scores.
-- Separate reading-history ingestion and evaluation workflows.
-- Candidate-versus-production promotion criteria and automated model promotion.
-- Production model rollback and version management.
-- Additional monitoring of recommendation quality and feedback-driven model drift.
+- Private user-specific StoryGraph catalogue expansion for books missing from the shared catalogue.
+- Gradio frontend for recommendation discovery and user interaction.
+- Demo-specific functionality and Gradio/FastAPI integration.
+- Free hosting and public demo deployment.
+- Portfolio presentation and final project polish.
+- Dockerization and final release packaging.
 
 ## Privacy and data handling
 
@@ -496,6 +650,10 @@ StoryGraph exports and user-specific reading data remain separate from shared tr
 Recommendation feedback and independent reading history are treated as different data sources.
 
 Feedback classifier training uses aggregate book-level preference information. It does not turn reading events into positive ratings automatically.
+
+Reading-history records are stored separately and scoped to individual users. They are used to improve recommendation exclusions without automatically entering shared model-training datasets.
+
+Monitoring stores aggregate operational information and avoids using raw request payloads or user identifiers as monitoring dimensions.
 
 Local datasets, generated artifacts, and private user information are excluded from version control.
 
