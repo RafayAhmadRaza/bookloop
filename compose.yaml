@@ -1,0 +1,17 @@
+services:
+  bookloop:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: bookloop
+    ports:
+      - "8000:8000"
+    environment:
+      BOOKLOOP_HYBRID_ARTIFACT_DIR: artifacts/production/hybrid
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./artifacts:/app/artifacts
+    restart: unless-stopped
+
+
+
