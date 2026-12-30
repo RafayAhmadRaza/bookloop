@@ -1,7 +1,9 @@
+import sqlite3
 
 import pytest
-import sqlite3
+
 from bookloop.data.feedback import FeedbackStore
+
 
 @pytest.fixture
 def store(tmp_path):
@@ -42,6 +44,7 @@ def test_add_feedback_persists_event(store):
     assert row[4] == 5
     assert row[5] == "hybrid"
 
+
 def test_feedback_survives_store_reinitialization(tmp_path):
     db_path = tmp_path / "feedback.sqlite3"
 
@@ -74,6 +77,7 @@ def test_feedback_survives_store_reinitialization(tmp_path):
         ).fetchone()
 
     assert row == (event["event_id"], "read", None)
+
 
 @pytest.mark.parametrize(
     "feedback_type",
@@ -109,7 +113,7 @@ def test_rejects_invalid_source(store):
             recommendation_id="batch-001",
             book_id="123",
             feedback_type="like",
-            source="storygraph",
+            source="invalid",
             model_version="hybrid-v1",
         )
 
@@ -123,7 +127,6 @@ def test_rejects_empty_required_fields(store):
             source="hybrid",
             model_version="hybrid-v1",
         )
-
 
 
 def test_create_recommendation_batch(store):
@@ -210,7 +213,6 @@ def test_feedback_requires_matching_batch_metadata(store):
         )
 
 
-
 def test_get_feedback_events_returns_empty_list(store):
     assert store.get_feedback_events() == []
 
@@ -269,7 +271,6 @@ def test_get_feedback_events_returns_chronological_order(store):
     ]
 
 
-
 def test_processed_feedback_event_ids_initially_empty(store):
     assert store.get_processed_feedback_event_ids() == set()
 
@@ -324,15 +325,21 @@ def test_marking_processed_events_twice_does_not_overwrite_run(store):
 
     event_id = event["event_id"]
 
-    assert store.mark_feedback_events_processed(
-        [event_id],
-        training_run_id="run-1",
-    ) == 1
+    assert (
+        store.mark_feedback_events_processed(
+            [event_id],
+            training_run_id="run-1",
+        )
+        == 1
+    )
 
-    assert store.mark_feedback_events_processed(
-        [event_id],
-        training_run_id="run-2",
-    ) == 0
+    assert (
+        store.mark_feedback_events_processed(
+            [event_id],
+            training_run_id="run-2",
+        )
+        == 0
+    )
 
     with store._connect() as connection:
         row = connection.execute(
@@ -371,9 +378,7 @@ def test_mark_feedback_events_processed_rejects_empty_run_id(store):
         ["event-1", "event-1"],
     ],
 )
-def test_mark_feedback_events_processed_rejects_invalid_event_ids(
-    store, event_ids
-):
+def test_mark_feedback_events_processed_rejects_invalid_event_ids(store, event_ids):
     with pytest.raises(ValueError):
         store.mark_feedback_events_processed(
             event_ids,
@@ -382,10 +387,13 @@ def test_mark_feedback_events_processed_rejects_invalid_event_ids(
 
 
 def test_mark_feedback_events_processed_accepts_empty_list(store):
-    assert store.mark_feedback_events_processed(
-        [],
-        training_run_id="run-1",
-    ) == 0
+    assert (
+        store.mark_feedback_events_processed(
+            [],
+            training_run_id="run-1",
+        )
+        == 0
+    )
 
 
 def test_mark_feedback_events_processed_is_atomic(store):
@@ -409,8 +417,6 @@ def test_mark_feedback_events_processed_is_atomic(store):
         )
 
     assert store.get_processed_feedback_event_ids() == set()
-
-
 
 
 def test_feedback_summary_empty(store):
@@ -537,3 +543,48 @@ def test_existing_recommendation_batches_get_user_id_column(tmp_path):
         ).fetchone()
 
     assert row["user_id"] is None
+
+
+def test_get_user_storygraph_feedback_events(store):
+    batch = store.create_recommendation_batch(
+        book_ids=["storygraph:42"],
+        source="storygraph",
+        model_version="storygraph-profile-v1",
+        user_id="user-1",
+    )
+
+    store.add_feedback(
+        recommendation_id=batch["recommendation_id"],
+        book_id="storygraph:42",
+        feedback_type="like",
+        source="storygraph",
+        model_version="storygraph-profile-v1",
+    )
+
+    events = store.get_user_storygraph_feedback_events("user-1")
+
+    assert len(events) == 1
+    assert events[0]["book_id"] == "storygraph:42"
+    assert events[0]["user_id"] == "user-1"
+    assert events[0]["source"] == "storygraph"
+
+
+def test_storygraph_feedback_is_isolated_between_users(store):
+    batch = store.create_recommendation_batch(
+        book_ids=["storygraph:42"],
+        source="storygraph",
+        model_version="storygraph-profile-v1",
+        user_id="user-1",
+    )
+
+    store.add_feedback(
+        recommendation_id=batch["recommendation_id"],
+        book_id="storygraph:42",
+        feedback_type="like",
+        source="storygraph",
+        model_version="storygraph-profile-v1",
+    )
+
+    assert len(store.get_user_storygraph_feedback_events("user-1")) == 1
+
+    assert store.get_user_storygraph_feedback_events("user-2") == []

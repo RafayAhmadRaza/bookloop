@@ -1,8 +1,7 @@
-from datetime import datetime, timezone
-from pathlib import Path
 import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
 from uuid import uuid4
-
 
 FEEDBACK_TYPES = {
     "like",
@@ -11,10 +10,7 @@ FEEDBACK_TYPES = {
     "not_interested",
 }
 
-FEEDBACK_SOURCES = {
-    "hybrid",
-    "cold_start",
-}
+FEEDBACK_SOURCES = {"hybrid", "cold_start", "storygraph"}
 
 
 class FeedbackStore:
@@ -59,7 +55,7 @@ class FeedbackStore:
                         ),
                     source TEXT NOT NULL
                         CHECK (
-                            source IN ('hybrid', 'cold_start')
+                            source IN ('hybrid', 'cold_start','storygraph')
                         ),
                     model_version TEXT NOT NULL,
                     session_id TEXT,
@@ -86,14 +82,14 @@ class FeedbackStore:
 
             connection.execute(
                 """
-                CREATE TABLE IF NOT EXISTS recommendation_batches (
-                    recommendation_id TEXT PRIMARY KEY,
-                    user_id TEXT,
-                    source TEXT NOT NULL
-                        CHECK (source IN ('hybrid', 'cold_start')),
-                    model_version TEXT NOT NULL,
-                    created_at TEXT NOT NULL
-                )
+                    CREATE TABLE IF NOT EXISTS recommendation_batches (
+                        recommendation_id TEXT PRIMARY KEY,
+                        user_id TEXT,
+                        source TEXT NOT NULL
+                            CHECK (source IN ('hybrid', 'cold_start', 'storygraph')),
+                        model_version TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    )
                 """
             )
             batch_columns = {
@@ -105,8 +101,7 @@ class FeedbackStore:
 
             if "user_id" not in batch_columns:
                 connection.execute(
-                    "ALTER TABLE recommendation_batches "
-                    "ADD COLUMN user_id TEXT"
+                    "ALTER TABLE recommendation_batches ADD COLUMN user_id TEXT"
                 )
 
             connection.execute(
@@ -131,7 +126,19 @@ class FeedbackStore:
                 )
                 """
             )
-    
+
+            self._migrate_storygraph_source(connection)
+
+            schemas = connection.execute("""
+                SELECT name, sql
+                FROM sqlite_master
+                WHERE type = 'table'
+                AND name IN ('feedback_events', 'recommendation_batches')
+            """).fetchall()
+
+            for row in schemas:
+                print(row["name"], "'storygraph'" in row["sql"])
+
     def create_recommendation_batch(
         self,
         book_ids: list[str],
@@ -144,18 +151,14 @@ class FeedbackStore:
         if source not in FEEDBACK_SOURCES:
             raise ValueError("Unsupported recommendation source.")
 
-        if (
-            not isinstance(model_version, str)
-            or not model_version.strip()
-        ):
+        if not isinstance(model_version, str) or not model_version.strip():
             raise ValueError("Model version cannot be empty.")
 
         if not book_ids:
             raise ValueError("At least one book ID is required.")
 
         if any(
-            not isinstance(book_id, str) or not book_id.strip()
-            for book_id in book_ids
+            not isinstance(book_id, str) or not book_id.strip() for book_id in book_ids
         ):
             raise ValueError("Book IDs cannot be empty.")
 
@@ -170,10 +173,10 @@ class FeedbackStore:
 
         batch = {
             "recommendation_id": str(uuid4()),
-            "user_id":user_id,
+            "user_id": user_id,
             "source": source,
             "model_version": model_version,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(UTC).isoformat(),
             "book_ids": book_ids,
         }
 
@@ -206,10 +209,7 @@ class FeedbackStore:
                 )
                 VALUES (?, ?)
                 """,
-                [
-                    (batch["recommendation_id"], book_id)
-                    for book_id in book_ids
-                ],
+                [(batch["recommendation_id"], book_id) for book_id in book_ids],
             )
 
         return batch
@@ -251,7 +251,6 @@ class FeedbackStore:
             ).fetchone()
 
         return dict(row) if row is not None else None
-
 
     def add_feedback(
         self,
@@ -304,7 +303,7 @@ class FeedbackStore:
             "source": source,
             "model_version": model_version,
             "session_id": session_id,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(UTC).isoformat(),
         }
 
         with self._connect() as connection:
@@ -320,10 +319,7 @@ class FeedbackStore:
             if batch is None:
                 raise ValueError("Unknown recommendation ID.")
 
-            if (
-                batch["source"] != source
-                or batch["model_version"] != model_version
-            ):
+            if batch["source"] != source or batch["model_version"] != model_version:
                 raise ValueError(
                     "Feedback metadata does not match recommendation batch."
                 )
@@ -339,9 +335,7 @@ class FeedbackStore:
             ).fetchone()
 
             if recommended is None:
-                raise ValueError(
-                    "Book was not part of this recommendation batch."
-                )
+                raise ValueError("Book was not part of this recommendation batch.")
 
             connection.execute(
                 """
@@ -370,7 +364,6 @@ class FeedbackStore:
                 """,
                 event,
             )
-
 
         return event
 
@@ -417,10 +410,7 @@ class FeedbackStore:
     ) -> int:
         """Mark feedback events as consumed by a successful training run."""
 
-        if (
-            not isinstance(training_run_id, str)
-            or not training_run_id.strip()
-        ):
+        if not isinstance(training_run_id, str) or not training_run_id.strip():
             raise ValueError("Training run ID cannot be empty.")
 
         if not isinstance(event_ids, list):
@@ -438,7 +428,7 @@ class FeedbackStore:
         if not event_ids:
             return 0
 
-        processed_at = datetime.now(timezone.utc).isoformat()
+        processed_at = datetime.now(UTC).isoformat()
 
         with self._connect() as connection:
             for event_id in event_ids:
@@ -452,9 +442,7 @@ class FeedbackStore:
                 ).fetchone()
 
                 if exists is None:
-                    raise ValueError(
-                        f"Unknown feedback event ID: {event_id}"
-                    )
+                    raise ValueError(f"Unknown feedback event ID: {event_id}")
 
             before = connection.total_changes
 
@@ -467,10 +455,7 @@ class FeedbackStore:
                 )
                 VALUES (?, ?, ?)
                 """,
-                [
-                    (event_id, training_run_id, processed_at)
-                    for event_id in event_ids
-                ],
+                [(event_id, training_run_id, processed_at) for event_id in event_ids],
             )
 
             inserted = connection.total_changes - before
@@ -521,7 +506,7 @@ class FeedbackStore:
             ).fetchall()
 
             by_day_type = connection.execute(
-                    """
+                """
                     SELECT
                         substr(created_at, 1, 10) AS day,
                         feedback_type,
@@ -530,8 +515,7 @@ class FeedbackStore:
                     GROUP BY substr(created_at, 1, 10), feedback_type
                     ORDER BY day ASC
                     """
-                ).fetchall()
-
+            ).fetchall()
 
             average_rating = connection.execute(
                 """
@@ -543,28 +527,15 @@ class FeedbackStore:
 
         return {
             "total_feedback": total,
-            "by_type": {
-                row["feedback_type"]: row["count"]
-                for row in by_type
-            },
-            "by_source": {
-                row["source"]: row["count"]
-                for row in by_source
-            },
+            "by_type": {row["feedback_type"]: row["count"] for row in by_type},
+            "by_source": {row["source"]: row["count"] for row in by_source},
             "by_model_version": {
-                row["model_version"]: row["count"]
-                for row in by_model_version
+                row["model_version"]: row["count"] for row in by_model_version
             },
             "average_rating": (
-                round(average_rating, 2)
-                if average_rating is not None
-                else None
+                round(average_rating, 2) if average_rating is not None else None
             ),
-            "by_day": {
-                row["day"]: row["count"]
-                for row in by_day
-            },
-
+            "by_day": {row["day"]: row["count"] for row in by_day},
             "by_day_type": {
                 row["day"]: {
                     **{
@@ -576,7 +547,6 @@ class FeedbackStore:
                 for row in by_day
             },
         }
-
 
     def get_user_feedback_events(
         self,
@@ -610,10 +580,138 @@ class FeedbackStore:
                       'like',
                       'dislike',
                       'not_interested'
-                  )
+                  ) AND events.source IN ('hybrid', 'cold_start')
                 ORDER BY events.created_at ASC
                 """,
                 (str(user_id).strip(),),
             ).fetchall()
 
         return [dict(row) for row in rows]
+
+    def get_user_storygraph_feedback_events(
+        self,
+        user_id: int | str,
+    ) -> list[dict]:
+        """Retrieve StoryGraph feedback belonging to one user."""
+
+        if user_id is None or not str(user_id).strip():
+            raise ValueError("User ID cannot be empty.")
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT
+                    batches.user_id AS user_id,
+                    events.event_id,
+                    events.recommendation_id,
+                    events.book_id,
+                    events.feedback_type,
+                    events.rating,
+                    events.source,
+                    events.model_version,
+                    events.session_id,
+                    events.created_at
+                FROM feedback_events AS events
+                JOIN recommendation_batches AS batches
+                    ON events.recommendation_id =
+                    batches.recommendation_id
+                WHERE batches.user_id = ?
+                AND events.source = 'storygraph'
+                AND events.feedback_type IN (
+                    'like',
+                    'dislike',
+                    'not_interested'
+                )
+                ORDER BY events.created_at ASC
+                """,
+                (str(user_id).strip(),),
+            ).fetchall()
+
+        return [dict(row) for row in rows]
+
+    def _migrate_storygraph_source(self, connection):
+        """Allow StoryGraph as a recommendation and feedback source."""
+
+        connection.execute("PRAGMA foreign_keys = OFF")
+        connection.execute("BEGIN")
+
+        try:
+            connection.execute("""
+                CREATE TABLE recommendation_batches_new (
+                    recommendation_id TEXT PRIMARY KEY,
+                    user_id TEXT,
+                    source TEXT NOT NULL
+                        CHECK (
+                            source IN ('hybrid', 'cold_start', 'storygraph')
+                        ),
+                    model_version TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+
+            connection.execute("""
+                INSERT INTO recommendation_batches_new
+                SELECT recommendation_id, user_id, source,
+                       model_version, created_at
+                FROM recommendation_batches
+            """)
+
+            connection.execute("""
+                CREATE TABLE feedback_events_new (
+                    event_id TEXT PRIMARY KEY,
+                    recommendation_id TEXT NOT NULL,
+                    book_id TEXT NOT NULL,
+                    feedback_type TEXT NOT NULL
+                        CHECK (
+                            feedback_type IN (
+                                'like', 'dislike', 'read', 'not_interested'
+                            )
+                        ),
+                    rating INTEGER
+                        CHECK (rating IS NULL OR rating BETWEEN 1 AND 5),
+                    source TEXT NOT NULL
+                        CHECK (
+                            source IN ('hybrid', 'cold_start', 'storygraph')
+                        ),
+                    model_version TEXT NOT NULL,
+                    session_id TEXT,
+                    created_at TEXT NOT NULL
+                )
+            """)
+
+            connection.execute("""
+                INSERT INTO feedback_events_new
+                SELECT * FROM feedback_events
+            """)
+
+            connection.execute("DROP TABLE feedback_events")
+            connection.execute("DROP TABLE recommendation_batches")
+
+            connection.execute("""
+                ALTER TABLE recommendation_batches_new
+                RENAME TO recommendation_batches
+            """)
+
+            connection.execute("""
+                ALTER TABLE feedback_events_new
+                RENAME TO feedback_events
+            """)
+
+            connection.execute("""
+                CREATE INDEX idx_feedback_recommendation
+                ON feedback_events(recommendation_id)
+            """)
+
+            connection.execute("""
+                CREATE INDEX idx_feedback_created_at
+                ON feedback_events(created_at)
+            """)
+
+            connection.execute("COMMIT")
+
+        except Exception:
+            connection.execute("ROLLBACK")
+            raise
+
+        finally:
+            connection.execute("PRAGMA foreign_keys = ON")

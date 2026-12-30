@@ -23,6 +23,7 @@ RELATED_TITLE_OVERRIDES = {
     },
 }
 
+
 def normalize_title(value: object) -> str:
     """Normalize a title for conservative exact matching."""
     if pd.isna(value):
@@ -73,8 +74,7 @@ def _isbn10_to_isbn13(isbn10: str) -> str:
 
     base = "978" + isbn10[:9]
     checksum = sum(
-        int(digit) * (1 if index % 2 == 0 else 3)
-        for index, digit in enumerate(base)
+        int(digit) * (1 if index % 2 == 0 else 3) for index, digit in enumerate(base)
     )
     return base + str((10 - checksum % 10) % 10)
 
@@ -123,15 +123,11 @@ def find_related_catalogue_books(
     if not 0.0 < similarity_threshold <= 1.0:
         raise ValueError("similarity_threshold must be in (0, 1].")
 
-    title_tokens = {
-        token for token in normalized_title.split() if token != "s"
-    }
+    title_tokens = {token for token in normalized_title.split() if token != "s"}
 
     normalized_related_titles = {
         normalize_title(related_title)
-        for related_title in RELATED_TITLE_OVERRIDES.get(
-            normalized_title, set()
-        )
+        for related_title in RELATED_TITLE_OVERRIDES.get(normalized_title, set())
     }
 
     related_ids = set()
@@ -143,8 +139,7 @@ def find_related_catalogue_books(
             continue
 
         candidate_titles = {
-            normalize_title(book.get(column))
-            for column in ("title", "original_title")
+            normalize_title(book.get(column)) for column in ("title", "original_title")
         }
         candidate_titles.discard("")
 
@@ -156,9 +151,7 @@ def find_related_catalogue_books(
         # Otherwise, use conservative title-token similarity.
         for candidate_title in candidate_titles:
             candidate_tokens = {
-                token
-                for token in candidate_title.split()
-                if token != "s"
+                token for token in candidate_title.split() if token != "s"
             }
 
             if not candidate_tokens:
@@ -173,6 +166,7 @@ def find_related_catalogue_books(
                 break
 
     return related_ids
+
 
 def _build_indexes(goodbooks: pd.DataFrame):
     isbn_index: dict[str, list[int]] = {}
@@ -225,8 +219,7 @@ def match_storygraph_data(
     books_by_id = goodbooks.set_index("book_id")
 
     overrides = {
-        normalize_title(title): book_id
-        for title, book_id in MANUAL_OVERRIDES.items()
+        normalize_title(title): book_id for title, book_id in MANUAL_OVERRIDES.items()
     }
 
     records = []
@@ -250,10 +243,7 @@ def match_storygraph_data(
 
             # Apply an explicit override only if its ID exists.
             override_id = overrides.get(title)
-            if (
-                override_id is not None
-                and override_id in books_by_id.index
-            ):
+            if override_id is not None and override_id in books_by_id.index:
                 matched_id = override_id
                 method = "manual_override"
 
@@ -282,33 +272,28 @@ def match_storygraph_data(
                 matched_id = None
                 method = "unmatched"
 
-        matched_book = (
-            books_by_id.loc[matched_id]
-            if matched_id is not None
-            else None
-        )
+        matched_book = books_by_id.loc[matched_id] if matched_id is not None else None
 
-        records.append({
-            "storygraph_row": row_number,
-            "storygraph_title": book["Title"],
-            "storygraph_author": book["Authors"],
-            "storygraph_isbn": book["ISBN/UID"],
-            "read_status": book.get("Read Status"),
-            "star_rating": book.get("Star Rating"),
-            "match_status": (
-                "matched" if matched_id is not None
-                else method
-            ),
-            "match_method": method,
-            "goodbooks_book_id": matched_id,
-            "goodbooks_title": (
-                matched_book["title"] if matched_book is not None else None
-            ),
-            "goodbooks_authors": (
-                matched_book["authors"] if matched_book is not None else None
-            ),
-            "candidate_ids": ";".join(map(str, candidates)),
-        })
+        records.append(
+            {
+                "storygraph_row": row_number,
+                "storygraph_title": book["Title"],
+                "storygraph_author": book["Authors"],
+                "storygraph_isbn": book["ISBN/UID"],
+                "read_status": book.get("Read Status"),
+                "star_rating": book.get("Star Rating"),
+                "match_status": ("matched" if matched_id is not None else method),
+                "match_method": method,
+                "goodbooks_book_id": matched_id,
+                "goodbooks_title": (
+                    matched_book["title"] if matched_book is not None else None
+                ),
+                "goodbooks_authors": (
+                    matched_book["authors"] if matched_book is not None else None
+                ),
+                "candidate_ids": ";".join(map(str, candidates)),
+            }
+        )
 
     mapping = pd.DataFrame(records)
 

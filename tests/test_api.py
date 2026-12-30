@@ -1,16 +1,13 @@
+import sqlite3
 from unittest.mock import patch
-from bookloop.api.main import lifespan
-import pytest
 
+import pandas as pd
+import pytest
 from fastapi.testclient import TestClient
 
-from bookloop.api.main import app
-import pandas as pd
-
-import sqlite3
+from bookloop.api.main import app, lifespan
 from bookloop.data.feedback import FeedbackStore
 from bookloop.data.reading_history import ReadingHistoryStore
-
 
 
 @pytest.fixture(scope="module")
@@ -18,23 +15,23 @@ def client():
     with TestClient(app) as test_client:
         yield test_client
 
+
 @pytest.fixture(autouse=True)
 def restore_app_state(client):
     original_state = {
         "recommender": app.state.recommender,
         "goodbooks_v2": app.state.goodbooks_v2,
-        "storygraph_profile": app.state.storygraph_profile,
+        "storygraph_store": app.state.storygraph_store,
         "feedback_store": app.state.feedback_store,
         "monitoring_store": app.state.monitoring_store,
         "reading_history_store": app.state.reading_history_store,
-
     }
-
 
     yield
 
     for key, value in original_state.items():
         setattr(app.state, key, value)
+
 
 @pytest.fixture
 def isolated_feedback_store(tmp_path, monkeypatch):
@@ -42,17 +39,17 @@ def isolated_feedback_store(tmp_path, monkeypatch):
     monkeypatch.setattr(app.state, "feedback_store", store)
     return store
 
+
 @pytest.fixture
 def isolated_reading_history_store(tmp_path, monkeypatch):
-    store = ReadingHistoryStore(
-        tmp_path / "reading_history.sqlite3"
-    )
+    store = ReadingHistoryStore(tmp_path / "reading_history.sqlite3")
     monkeypatch.setattr(
         app.state,
         "reading_history_store",
         store,
     )
     return store
+
 
 def test_root_endpoint(client):
     response = client.get("/")
@@ -75,10 +72,9 @@ def test_health_endpoint(client):
     assert data["status"] == "healthy"
     assert data["recommender_loaded"] is True
     assert data["goodbooks_v2_loaded"] is True
-    assert data["storygraph_profile_loaded"] is True
+    assert data["storygraph_store_loaded"] is True
     assert data["feedback_scoring_enabled"] is False
     assert data["feedback_weight"] == 0.0
-
 
 
 def test_recommendations_endpoint(client):
@@ -95,6 +91,7 @@ def test_recommendations_endpoint(client):
     first_book = data["recommendations"][0]
     assert isinstance(first_book["title"], str)
     assert first_book["title"]
+
 
 def test_recommendations_create_feedback_batch(
     client,
@@ -115,6 +112,7 @@ def test_recommendations_create_feedback_batch(
             recommendation_id,
             str(book["id"]),
         )
+
 
 def test_custom_top_n(client):
     response = client.get("/recommendations/1?top_n=15")
@@ -222,21 +220,25 @@ def test_cold_start_unavailable_recommender(client, monkeypatch):
     assert response.status_code == 503
 
 
-def test_cold_start_handles_missing_metadata(client, monkeypatch,isolated_feedback_store):
+def test_cold_start_handles_missing_metadata(
+    client, monkeypatch, isolated_feedback_store
+):
     class FakeRecommender:
         def recommend_from_preferences(
             self,
             selected_preferences,
             top_n,
         ):
-            return pd.DataFrame([
-                {
-                    "title": "Test Book",
-                    "authors": "Test Author",
-                    "average_rating": float("nan"),
-                    "score": 0.95,
-                }
-            ])
+            return pd.DataFrame(
+                [
+                    {
+                        "title": "Test Book",
+                        "authors": "Test Author",
+                        "average_rating": float("nan"),
+                        "score": 0.95,
+                    }
+                ]
+            )
 
     monkeypatch.setattr(
         app.state,
@@ -259,6 +261,7 @@ def test_cold_start_handles_missing_metadata(client, monkeypatch,isolated_feedba
 
     assert batch_count == 0
 
+
 def test_storygraph_upload_endpoint(client):
     csv_content = (
         "Title,Authors,ISBN/UID,Read Status,Star Rating\n"
@@ -267,6 +270,7 @@ def test_storygraph_upload_endpoint(client):
 
     response = client.post(
         "/recommendations/storygraph/upload",
+        data={"user_id": "test-user"},
         files={
             "file": (
                 "storygraph.csv",
@@ -359,8 +363,6 @@ def test_submit_feedback_unknown_recommendation(
     assert "Unknown recommendation ID" in response.json()["detail"]
 
 
-
-
 def test_submit_feedback_for_unrecommended_book(
     client,
     isolated_feedback_store,
@@ -381,7 +383,6 @@ def test_submit_feedback_for_unrecommended_book(
 
     assert response.status_code == 422
     assert "not part" in response.json()["detail"]
-
 
 
 @pytest.mark.parametrize(
@@ -410,6 +411,7 @@ def test_submit_feedback_invalid_type(
 
     assert response.status_code == 422
     assert "feedback type" in response.json()["detail"]
+
 
 @pytest.mark.parametrize("rating", [0, 6, -1, 4.5])
 def test_submit_feedback_invalid_rating(
@@ -451,7 +453,6 @@ def test_submit_feedback_unavailable_storage(client, monkeypatch):
     assert "Feedback storage is not available" in response.json()["detail"]
 
 
-
 def test_lifespan_passes_feedback_configuration(monkeypatch):
     captured = {}
 
@@ -473,8 +474,8 @@ def test_lifespan_passes_feedback_configuration(monkeypatch):
         "temporary/feedback.csv",
     )
     monkeypatch.setenv(
-    "BOOKLOOP_HYBRID_ARTIFACT_DIR",
-    "artifacts/candidates/hybrid_serving_test/adapter",
+        "BOOKLOOP_HYBRID_ARTIFACT_DIR",
+        "artifacts/candidates/hybrid_serving_test/adapter",
     )
     monkeypatch.setenv("BOOKLOOP_CF_WEIGHT", "0.2")
     monkeypatch.setenv("BOOKLOOP_CONTENT_WEIGHT", "0.8")
@@ -484,12 +485,15 @@ def test_lifespan_passes_feedback_configuration(monkeypatch):
         patch("bookloop.api.main.HybridRecommender", FakeRecommender),
         patch("bookloop.api.main.GoodbooksV2Recommender", FakeGoodbooks),
         patch("bookloop.api.main.FeedbackStore", FakeFeedbackStore),
-        patch("bookloop.api.main.Path.is_file", return_value=False),):
+        patch("bookloop.api.main.Path.is_file", return_value=False),
+    ):
+
         async def run_lifespan():
             async with lifespan(app):
                 assert app.state.recommender.feedback_weight == 0.1
 
         import asyncio
+
         asyncio.run(run_lifespan())
 
     assert captured == {
@@ -500,9 +504,8 @@ def test_lifespan_passes_feedback_configuration(monkeypatch):
         "feedback_weight": 0.1,
     }
 
-def test_lifespan_loads_versioned_model_configuration(
-    tmp_path, monkeypatch
-):
+
+def test_lifespan_loads_versioned_model_configuration(tmp_path, monkeypatch):
     import asyncio
     import json
 
@@ -525,11 +528,13 @@ def test_lifespan_loads_versioned_model_configuration(
     artifact_dir.mkdir()
 
     (artifact_dir / "model_config.json").write_text(
-        json.dumps({
-            "cf_weight": 0.3,
-            "content_weight": 0.7,
-            "feedback_weight": 0.05,
-        })
+        json.dumps(
+            {
+                "cf_weight": 0.3,
+                "content_weight": 0.7,
+                "feedback_weight": 0.05,
+            }
+        )
     )
 
     monkeypatch.setenv(
@@ -547,6 +552,7 @@ def test_lifespan_loads_versioned_model_configuration(
         patch("bookloop.api.main.FeedbackStore", FakeFeedbackStore),
         patch("bookloop.api.main.StoryGraphProfile"),
     ):
+
         async def run_lifespan():
             async with lifespan(app):
                 pass
@@ -609,11 +615,13 @@ def test_lifespan_rejects_invalid_model_configuration(
         patch("bookloop.api.main.StoryGraphProfile"),
         pytest.raises(ValueError, match=expected_error),
     ):
+
         async def run_lifespan():
             async with lifespan(app):
                 pass
 
         asyncio.run(run_lifespan())
+
 
 @pytest.fixture
 def isolated_monitoring_store(tmp_path, monkeypatch):
@@ -622,10 +630,6 @@ def isolated_monitoring_store(tmp_path, monkeypatch):
     store = MonitoringStore(tmp_path / "monitoring.sqlite3")
     monkeypatch.setattr(app.state, "monitoring_store", store)
     return store
-
-
-
-
 
 
 def test_api_request_is_monitored(client, isolated_monitoring_store):
@@ -643,9 +647,7 @@ def test_api_request_is_monitored(client, isolated_monitoring_store):
 
 
 def test_api_monitoring_uses_route_template(
-    client,
-    isolated_monitoring_store,
-    isolated_reading_history_store
+    client, isolated_monitoring_store, isolated_reading_history_store
 ):
     response = client.get("/recommendations/1")
 
@@ -654,8 +656,7 @@ def test_api_monitoring_uses_route_template(
     events = isolated_monitoring_store.get_request_events()
 
     recommendation_events = [
-        event for event in events
-        if event["endpoint"] == "/recommendations/{user_id}"
+        event for event in events if event["endpoint"] == "/recommendations/{user_id}"
     ]
 
     assert len(recommendation_events) == 1
@@ -679,6 +680,7 @@ def test_api_request_succeeds_when_monitoring_fails(
 
     assert response.status_code == 200
     assert response.json()["status"] == "healthy"
+
 
 def test_add_reading_history(
     client,
@@ -748,9 +750,7 @@ def test_get_reading_history_with_status_filter(
         },
     )
 
-    response = client.get(
-        "/reading-history/1?status=read"
-    )
+    response = client.get("/reading-history/1?status=read")
 
     assert response.status_code == 200
 
@@ -789,16 +789,12 @@ def test_delete_reading_history(
         },
     )
 
-    response = client.delete(
-        "/reading-history/1/book-123"
-    )
+    response = client.delete("/reading-history/1/book-123")
 
     assert response.status_code == 200
     assert response.json()["status"] == "deleted"
 
-    missing = client.delete(
-        "/reading-history/1/book-123"
-    )
+    missing = client.delete("/reading-history/1/book-123")
 
     assert missing.status_code == 404
 
@@ -847,9 +843,7 @@ def test_recommendations_exclude_reading_history(
 
     assert baseline_response.status_code == 200
 
-    book_id = str(
-        baseline_response.json()["recommendations"][0]["id"]
-    )
+    book_id = str(baseline_response.json()["recommendations"][0]["id"])
 
     # Add that book to the user's reading history.
     history_response = client.post(
@@ -867,12 +861,10 @@ def test_recommendations_exclude_reading_history(
 
     assert response.status_code == 200
 
-    recommended_ids = {
-        str(book["id"])
-        for book in response.json()["recommendations"]
-    }
+    recommended_ids = {str(book["id"]) for book in response.json()["recommendations"]}
 
     assert book_id not in recommended_ids
+
 
 def test_reading_history_does_not_affect_other_users(
     client,
@@ -884,17 +876,14 @@ def test_reading_history_does_not_affect_other_users(
     assert baseline_response.status_code == 200
 
     baseline_ids = [
-        str(book["id"])
-        for book in baseline_response.json()["recommendations"]
+        str(book["id"]) for book in baseline_response.json()["recommendations"]
     ]
 
     # Add one of user 1's recommended books to user 1's history.
     user_one_response = client.get("/recommendations/1")
     assert user_one_response.status_code == 200
 
-    book_id = str(
-        user_one_response.json()["recommendations"][0]["id"]
-    )
+    book_id = str(user_one_response.json()["recommendations"][0]["id"])
 
     history_response = client.post(
         "/reading-history/1",
@@ -909,10 +898,7 @@ def test_reading_history_does_not_affect_other_users(
     after_response = client.get("/recommendations/2")
     assert after_response.status_code == 200
 
-    after_ids = [
-        str(book["id"])
-        for book in after_response.json()["recommendations"]
-    ]
+    after_ids = [str(book["id"]) for book in after_response.json()["recommendations"]]
 
     assert after_ids == baseline_ids
 
@@ -968,18 +954,13 @@ def test_recommendations_pass_only_requesting_users_feedback(
     assert response_1.status_code == 200
     assert response_2.status_code == 200
 
-    assert [
-        event["feedback_type"]
-        for event in received_feedback[1]
-    ] == ["like"]
+    assert [event["feedback_type"] for event in received_feedback[1]] == ["like"]
 
-    assert [
-        event["feedback_type"]
-        for event in received_feedback[2]
-    ] == ["dislike"]
+    assert [event["feedback_type"] for event in received_feedback[2]] == ["dislike"]
 
     assert received_feedback[1][0]["book_id"] == "101"
     assert received_feedback[2][0]["book_id"] == "102"
+
 
 def test_recommendations_fall_back_with_insufficient_feedback(
     client,
@@ -1019,6 +1000,219 @@ def test_recommendations_fall_back_with_insufficient_feedback(
     actual = pd.DataFrame(response.json()["recommendations"])
 
     assert actual["id"].tolist() == baseline["id"].tolist()
-    assert actual["score"].tolist() == pytest.approx(
-        baseline["score"].tolist()
+    assert actual["score"].tolist() == pytest.approx(baseline["score"].tolist())
+
+
+def test_storygraph_recommendations_create_feedback_batch(
+    client,
+    isolated_feedback_store,
+    monkeypatch,
+):
+    class FakeProfile:
+        def __init__(self, recommender, mapping, feedback_events=None):
+            self.feedback_events = feedback_events
+
+        def recommend(self, top_n):
+            return pd.DataFrame(
+                [
+                    {
+                        "book_id": 123,
+                        "private_book_id": None,
+                        "source": "goodbooks",
+                        "title": "Shared Book",
+                        "authors": "Shared Author",
+                        "score": 0.9,
+                    },
+                    {
+                        "book_id": None,
+                        "private_book_id": "storygraph:42",
+                        "source": "storygraph",
+                        "title": "Private Book",
+                        "authors": "Private Author",
+                        "score": 0.8,
+                    },
+                ]
+            )
+
+    monkeypatch.setattr(
+        app.state.storygraph_store,
+        "get_user_mapping",
+        lambda user_id: pd.DataFrame([{"storygraph_title": "Test"}]),
     )
+    monkeypatch.setattr(
+        "bookloop.api.main.StoryGraphProfile",
+        FakeProfile,
+    )
+
+    response = client.post(
+        "/recommendations/storygraph",
+        json={"user_id": "test-user", "top_n": 10},
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["user_id"] == "test-user"
+    assert data["count"] == 2
+    assert data["recommendation_id"] is not None
+
+    recommendation_id = data["recommendation_id"]
+
+    assert isolated_feedback_store.was_recommended(
+        recommendation_id,
+        "123",
+    )
+    assert isolated_feedback_store.was_recommended(
+        recommendation_id,
+        "storygraph:42",
+    )
+
+    with sqlite3.connect(isolated_feedback_store.db_path) as connection:
+        batch = connection.execute(
+            """
+            SELECT source, user_id, model_version
+            FROM recommendation_batches
+            WHERE recommendation_id = ?
+            """,
+            (recommendation_id,),
+        ).fetchone()
+
+    assert batch == (
+        "storygraph",
+        "test-user",
+        "storygraph-profile-v1",
+    )
+
+
+def test_storygraph_recommendations_pass_user_feedback(
+    client,
+    isolated_feedback_store,
+    monkeypatch,
+):
+    expected_feedback = [
+        {
+            "book_id": "123",
+            "feedback_type": "like",
+            "source": "storygraph",
+        },
+    ]
+    captured = {}
+
+    class FakeProfile:
+        def __init__(self, recommender, mapping, feedback_events=None):
+            captured["feedback_events"] = feedback_events
+
+        def recommend(self, top_n):
+            return pd.DataFrame()
+
+    monkeypatch.setattr(
+        app.state.storygraph_store,
+        "get_user_mapping",
+        lambda user_id: pd.DataFrame([{"storygraph_title": "Test"}]),
+    )
+    monkeypatch.setattr(
+        isolated_feedback_store,
+        "get_user_storygraph_feedback_events",
+        lambda user_id: expected_feedback if user_id == "test-user" else [],
+    )
+    monkeypatch.setattr(
+        "bookloop.api.main.StoryGraphProfile",
+        FakeProfile,
+    )
+
+    response = client.post(
+        "/recommendations/storygraph",
+        json={"user_id": "test-user", "top_n": 10},
+    )
+
+    assert response.status_code == 200
+    assert captured["feedback_events"] == expected_feedback
+
+
+def test_submit_feedback_for_private_storygraph_book(
+    client,
+    isolated_feedback_store,
+    monkeypatch,
+):
+    class FakeProfile:
+        def __init__(self, recommender, mapping, feedback_events=None):
+            self.feedback_events = feedback_events
+
+        def recommend(self, top_n):
+            return pd.DataFrame(
+                [
+                    {
+                        "book_id": None,
+                        "private_book_id": "storygraph:42",
+                        "source": "storygraph",
+                        "title": "Private Book",
+                        "authors": "Private Author",
+                        "score": 0.9,
+                    }
+                ]
+            )
+
+    monkeypatch.setattr(
+        app.state.storygraph_store,
+        "get_user_mapping",
+        lambda user_id: pd.DataFrame([{"storygraph_title": "Test"}]),
+    )
+    monkeypatch.setattr(
+        "bookloop.api.main.StoryGraphProfile",
+        FakeProfile,
+    )
+
+    recommendations_response = client.post(
+        "/recommendations/storygraph",
+        json={"user_id": "test-user", "top_n": 10},
+    )
+
+    assert recommendations_response.status_code == 200
+
+    recommendation_id = recommendations_response.json()["recommendation_id"]
+
+    response = client.post(
+        "/feedback",
+        json={
+            "recommendation_id": recommendation_id,
+            "book_id": "storygraph:42",
+            "feedback_type": "like",
+            "rating": 5,
+        },
+    )
+
+    assert response.status_code == 201
+
+    feedback = response.json()["feedback"]
+
+    assert feedback["recommendation_id"] == recommendation_id
+    assert feedback["book_id"] == "storygraph:42"
+    assert feedback["feedback_type"] == "like"
+    assert feedback["rating"] == 5
+
+
+def test_storygraph_feedback_is_user_isolated(
+    client,
+    isolated_feedback_store,
+    monkeypatch,
+):
+    store = isolated_feedback_store
+
+    user_1_batch = store.create_recommendation_batch(
+        book_ids=["storygraph:42"],
+        source="storygraph",
+        model_version="storygraph-profile-v1",
+        user_id="user-1",
+    )
+
+    store.add_feedback(
+        recommendation_id=user_1_batch["recommendation_id"],
+        book_id="storygraph:42",
+        feedback_type="like",
+        source="storygraph",
+        model_version="storygraph-profile-v1",
+    )
+
+    assert store.get_user_feedback_events("user-1") == []
+    assert store.get_user_feedback_events("user-2") == []

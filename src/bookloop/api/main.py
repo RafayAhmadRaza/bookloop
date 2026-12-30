@@ -1,23 +1,29 @@
-import time
-import os
-import json
 import io
-import pandas as pd
-
-
+import json
+import os
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query, UploadFile, File
+import pandas as pd
+from fastapi import (
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    UploadFile,
+)
 from pydantic import BaseModel, Field
 
-from bookloop.recommenders import HybridRecommender
-from bookloop.recommenders.goodbooks_v2 import GoodbooksV2Recommender
-from bookloop.recommenders.storygraph import StoryGraphProfile
-from bookloop.data.storygraph import match_storygraph_data
 from bookloop.data.feedback import FeedbackStore
 from bookloop.data.monitoring import MonitoringStore
 from bookloop.data.reading_history import ReadingHistoryStore
+from bookloop.data.storygraph import match_storygraph_data
+from bookloop.data.storygraph_store import StoryGraphStore
+from bookloop.recommenders import HybridRecommender
+from bookloop.recommenders.goodbooks_v2 import GoodbooksV2Recommender
+from bookloop.recommenders.storygraph import StoryGraphProfile
 
 
 @asynccontextmanager
@@ -51,16 +57,10 @@ async def lifespan(app: FastAPI):
         "feedback_weight",
     }
 
-    if not isinstance(model_config, dict) or not required_keys.issubset(
-        model_config
-    ):
-        raise ValueError(
-            f"Invalid model configuration: {config_path}"
-        )
+    if not isinstance(model_config, dict) or not required_keys.issubset(model_config):
+        raise ValueError(f"Invalid model configuration: {config_path}")
 
-    cf_weight = float(
-        os.getenv("BOOKLOOP_CF_WEIGHT", model_config["cf_weight"])
-    )
+    cf_weight = float(os.getenv("BOOKLOOP_CF_WEIGHT", model_config["cf_weight"]))
     content_weight = float(
         os.getenv(
             "BOOKLOOP_CONTENT_WEIGHT",
@@ -74,15 +74,13 @@ async def lifespan(app: FastAPI):
         )
     )
 
-    feedback_scores_path = os.getenv(
-        "BOOKLOOP_FEEDBACK_SCORES_PATH"
-    )
+    feedback_scores_path = os.getenv("BOOKLOOP_FEEDBACK_SCORES_PATH")
     app.state.recommender = HybridRecommender(
-    artifact_dir=artifact_dir,
-    cf_weight=cf_weight,
-    content_weight=content_weight,
-    feedback_scores_path=feedback_scores_path,
-    feedback_weight=feedback_weight,
+        artifact_dir=artifact_dir,
+        cf_weight=cf_weight,
+        content_weight=content_weight,
+        feedback_scores_path=feedback_scores_path,
+        feedback_weight=feedback_weight,
     )
     app.state.goodbooks_v2 = GoodbooksV2Recommender()
     app.state.feedback_store = FeedbackStore(
@@ -96,36 +94,24 @@ async def lifespan(app: FastAPI):
     app.state.reading_history_store = ReadingHistoryStore(
         Path("artifacts/reading_history/reading_history.sqlite3")
     )
-    app.state.storygraph_profile = None
-
-    mapping_path = Path("artifacts/storygraph/book_mapping.csv")
-
-    if mapping_path.is_file():
-        try:
-            mapping = pd.read_csv(mapping_path)
-            app.state.storygraph_profile = StoryGraphProfile(
-                app.state.goodbooks_v2,
-                mapping,
-            )
-        except (OSError, ValueError, pd.errors.ParserError):
-            app.state.storygraph_profile = None
-
+    app.state.storygraph_store = StoryGraphStore(
+        Path("artifacts/storygraph/storygraph.sqlite3")
+    )
     yield
 
     app.state.recommender = None
     app.state.goodbooks_v2 = None
     app.state.feedback_store = None
-    app.state.storygraph_profile = None
+    app.state.storygraph_store = None
     app.state.monitoring_store = None
     app.state.reading_history_store = None
-
 
 
 app = FastAPI(
     title="BookLoop API",
     description="A hybrid book recommendation system with cold-start support.",
     version="0.2.0",
-    lifespan=lifespan
+    lifespan=lifespan,
 )
 
 
@@ -154,9 +140,7 @@ async def monitor_requests(request, call_next):
                 request.url.path,
             )
 
-            duration_ms = (
-                time.perf_counter() - started_at
-            ) * 1000
+            duration_ms = (time.perf_counter() - started_at) * 1000
 
             try:
                 monitoring_store.record_request(
@@ -170,10 +154,10 @@ async def monitor_requests(request, call_next):
                 pass
 
 
-
 class ColdStartRequest(BaseModel):
     preferences: list[str] = Field(min_length=1)
     top_n: int = Field(default=10, ge=1, le=100)
+
 
 class FeedbackRequest(BaseModel):
     recommendation_id: str = Field(min_length=1)
@@ -182,7 +166,9 @@ class FeedbackRequest(BaseModel):
     rating: int | None = Field(default=None, ge=1, le=5)
     session_id: str | None = None
 
+
 class StoryGraphRequest(BaseModel):
+    user_id: str = Field(min_length=1)
     top_n: int = Field(default=10, ge=1, le=100)
 
 
@@ -191,6 +177,7 @@ class ReadingHistoryRequest(BaseModel):
     status: str
     started_at: str | None = None
     finished_at: str | None = None
+
 
 @app.get("/")
 def root():
@@ -205,7 +192,6 @@ def root():
 def health():
     recommender = getattr(app.state, "recommender", None)
     goodbooks_v2 = getattr(app.state, "goodbooks_v2", None)
-    storygraph_profile = getattr(app.state, "storygraph_profile", None)
     feedback_enabled = (
         recommender is not None
         and recommender.feedback_scores is not None
@@ -219,11 +205,13 @@ def health():
         ),
         "recommender_loaded": recommender is not None,
         "goodbooks_v2_loaded": goodbooks_v2 is not None,
-        "storygraph_profile_loaded": storygraph_profile is not None,
-        "feedback_scoring_enabled":feedback_enabled,
-        "feedback_weight":(
+        "storygraph_store_loaded": (
+            getattr(app.state, "storygraph_store", None) is not None
+        ),
+        "feedback_scoring_enabled": feedback_enabled,
+        "feedback_weight": (
             recommender.feedback_weight if recommender is not None else None
-        )
+        ),
     }
 
 
@@ -240,25 +228,19 @@ def get_recommendations(
         None,
     )
 
-    if (
-        recommender is None
-        or feedback_store is None
-        or reading_history_store is None
-    ):
+    if recommender is None or feedback_store is None or reading_history_store is None:
         raise HTTPException(
             status_code=503,
             detail="Recommender or required storage is not available.",
         )
     try:
-        excluded_book_ids = (
-            reading_history_store.get_excluded_book_ids(user_id)
-        )
+        excluded_book_ids = reading_history_store.get_excluded_book_ids(user_id)
         feedback_events = feedback_store.get_user_feedback_events(user_id)
         results = recommender.recommend(
             user_id=user_id,
             top_n=top_n,
             exclude_book_ids=excluded_book_ids,
-            feedback_events=feedback_events
+            feedback_events=feedback_events,
         )
 
         batch = None
@@ -268,19 +250,18 @@ def get_recommendations(
                 book_ids=results["id"].astype(str).tolist(),
                 source="hybrid",
                 model_version="hybrid-v1+feedback"
-                if recommender.feedback_weight>0 else "hybrid-v1",
-                user_id=user_id
+                if recommender.feedback_weight > 0
+                else "hybrid-v1",
+                user_id=user_id,
             )
 
         return {
             "user_id": user_id,
-            "recommendation_id": (
-                batch["recommendation_id"] if batch else None
-            ),
+            "recommendation_id": (batch["recommendation_id"] if batch else None),
             "count": len(results),
-            "recommendations": results.astype(object).where(
-                 results.notna(), None
-                ).to_dict(orient="records"),
+            "recommendations": results.astype(object)
+            .where(results.notna(), None)
+            .to_dict(orient="records"),
         }
 
     except ValueError as exc:
@@ -321,13 +302,11 @@ def get_cold_start_recommendations(request: ColdStartRequest):
 
         return {
             "preferences": request.preferences,
-            "recommendation_id": (
-                batch["recommendation_id"] if batch else None
-            ),
+            "recommendation_id": (batch["recommendation_id"] if batch else None),
             "count": len(results),
-            "recommendations": results.astype(object).where(
-                results.notna(), None
-            ).to_dict(orient="records"),
+            "recommendations": results.astype(object)
+            .where(results.notna(), None)
+            .to_dict(orient="records"),
         }
 
     except ValueError as exc:
@@ -335,6 +314,7 @@ def get_cold_start_recommendations(request: ColdStartRequest):
             status_code=422,
             detail=str(exc),
         ) from exc
+
 
 @app.post("/feedback", status_code=201)
 def submit_feedback(request: FeedbackRequest):
@@ -346,9 +326,7 @@ def submit_feedback(request: FeedbackRequest):
             detail="Feedback storage is not available.",
         )
 
-    batch = feedback_store.get_recommendation_batch(
-        request.recommendation_id
-    )
+    batch = feedback_store.get_recommendation_batch(request.recommendation_id)
 
     if batch is None:
         raise HTTPException(
@@ -376,6 +354,7 @@ def submit_feedback(request: FeedbackRequest):
         "status": "accepted",
         "feedback": event,
     }
+
 
 @app.post("/reading-history/{user_id}", status_code=201)
 def add_reading_history(
@@ -472,46 +451,85 @@ def delete_reading_history(
 
     return {"status": "deleted"}
 
+
 @app.post("/recommendations/storygraph")
 def get_storygraph_recommendations(request: StoryGraphRequest):
-    profile = getattr(app.state, "storygraph_profile", None)
+    recommender = getattr(app.state, "goodbooks_v2", None)
+    store = getattr(app.state, "storygraph_store", None)
+    feedback_store = getattr(app.state, "feedback_store", None)
 
-    if profile is None:
+    if recommender is None or store is None or feedback_store is None:
         raise HTTPException(
             status_code=503,
-            detail="StoryGraph profile is not available.",
+            detail="StoryGraph recommendation storage is not available.",
+        )
+
+    mapping = store.get_user_mapping(request.user_id)
+
+    if mapping.empty:
+        raise HTTPException(
+            status_code=404,
+            detail="No StoryGraph import found for this user.",
         )
 
     try:
+        feedback_events = feedback_store.get_user_storygraph_feedback_events(
+            request.user_id
+        )
+        profile = StoryGraphProfile(
+            recommender,
+            mapping,
+            feedback_events=feedback_events,
+        )
         results = profile.recommend(top_n=request.top_n)
 
+        batch = None
+
+        if not results.empty:
+            book_ids = [
+                str(row["private_book_id"])
+                if row["source"] == "storygraph"
+                else str(int(row["book_id"]))
+                for _, row in results.iterrows()
+            ]
+
+            batch = feedback_store.create_recommendation_batch(
+                book_ids=book_ids,
+                source="storygraph",
+                model_version="storygraph-profile-v1",
+                user_id=request.user_id,
+            )
+
         return {
+            "user_id": request.user_id,
             "count": len(results),
-            "recommendations": results.astype(object).where(
-                results.notna(), None
-            ).to_dict(orient="records"),
+            "recommendations": results.astype(object)
+            .where(results.notna(), None)
+            .to_dict(orient="records"),
+            "recommendation_id": (batch["recommendation_id"] if batch else None),
         }
 
     except ValueError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=str(exc),
-        ) from exc
+        raise HTTPException(status_code=400, detail=str(exc))
+
 
 MAX_STORYGRAPH_UPLOAD_SIZE = 5 * 1024 * 1024
 
 
 @app.post("/recommendations/storygraph/upload")
 async def upload_storygraph_recommendations(
+    user_id: str = Form(..., min_length=1),
     file: UploadFile = File(...),
     top_n: int = Query(default=10, ge=1, le=100),
 ):
     recommender = getattr(app.state, "goodbooks_v2", None)
+    feedback_store = getattr(app.state, "feedback_store", None)
+    store = getattr(app.state, "storygraph_store", None)
 
-    if recommender is None:
+    if recommender is None or store is None or feedback_store is None:
         raise HTTPException(
             status_code=503,
-            detail="Cold-start recommender is not available.",
+            detail="StoryGraph recommendation storage is not available.",
         )
 
     try:
@@ -542,8 +560,19 @@ async def upload_storygraph_recommendations(
             goodbooks=recommender.books,
         )
 
-        profile = StoryGraphProfile(recommender, mapping)
+        feedback_events = feedback_store.get_user_storygraph_feedback_events(user_id)
+
+        profile = StoryGraphProfile(
+            recommender,
+            mapping,
+            feedback_events=feedback_events,
+        )
         results = profile.recommend(top_n=top_n)
+
+        stored_count = store.replace_user_import(
+            user_id=user_id,
+            mapping=mapping,
+        )
 
         matched_count = int(mapping["goodbooks_book_id"].notna().sum())
 
@@ -560,22 +589,26 @@ async def upload_storygraph_recommendations(
             for key, value in mapping.loc[
                 mapping["goodbooks_book_id"].notna(),
                 "match_method",
-            ].fillna("unknown").value_counts().items()
+            ]
+            .fillna("unknown")
+            .value_counts()
+            .items()
         }
 
         return {
+            "user_id": user_id,
             "upload": {
                 "filename": file.filename,
-                "total_books": len(mapping),
+                "total_books": stored_count,
                 "matched_books": matched_count,
                 "unmatched_books": len(mapping) - matched_count,
                 "match_status_counts": match_status_counts,
                 "match_method_counts": match_method_counts,
             },
             "count": len(results),
-            "recommendations": results.astype(object).where(
-                results.notna(), None
-            ).to_dict(orient="records"),
+            "recommendations": results.astype(object)
+            .where(results.notna(), None)
+            .to_dict(orient="records"),
         }
 
     except HTTPException:
