@@ -179,9 +179,7 @@ def resolve_preferences(
 ) -> list[str]:
     """Expand questionnaire choices into features present in the model."""
 
-    unknown = sorted(
-        set(selected_preferences) - PREFERENCE_FEATURES.keys()
-    )
+    unknown = sorted(set(selected_preferences) - PREFERENCE_FEATURES.keys())
 
     if unknown:
         raise ValueError(f"Unknown preferences: {unknown}")
@@ -194,8 +192,6 @@ def resolve_preferences(
     }
 
     if not features:
-        raise ValueError(
-            "Selected preferences have no matching model features."
-        )
+        raise ValueError("Selected preferences have no matching model features.")
 
     return sorted(features)

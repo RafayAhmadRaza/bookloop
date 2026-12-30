@@ -1,19 +1,14 @@
-from bookloop.training.feedback_recommendation_evaluation import (
-    split_user_feedback,
-)
-import numpy as np
+
 import pandas as pd
 import pytest
 from scipy.sparse import csr_matrix
 
 from bookloop.training.feedback_recommendation_evaluation import (
     evaluate_feedback_recommendations,
-)
-from types import SimpleNamespace
-
-from bookloop.training.feedback_recommendation_evaluation import (
     evaluate_individual_feedback_recommendations,
+    split_user_feedback,
 )
+
 
 @pytest.fixture
 def evaluation_data():
@@ -217,11 +212,6 @@ def test_truncates_recommendations_to_top_k(evaluation_data):
     assert (results["recommendation_count"] == 4).all()
 
 
-
-
-
-
-
 def test_splits_user_feedback_chronologically():
     events = [
         {
@@ -274,10 +264,7 @@ def test_split_ignores_read_events():
 
     assert len(train) == 3
     assert len(held_out) == 1
-    assert all(
-        event["feedback_type"] != "read"
-        for event in train + held_out
-    )
+    assert all(event["feedback_type"] != "read" for event in train + held_out)
 
 
 def test_split_skips_users_without_held_out_likes():
@@ -307,14 +294,8 @@ def test_individual_feedback_evaluation_uses_only_training_events():
 
     class FakeRecommender:
         user_to_idx = {"1": 0}
-        book_to_idx = {
-            book_id: index
-            for index, book_id in enumerate(book_ids)
-        }
-        idx_to_book = {
-            index: book_id
-            for index, book_id in enumerate(book_ids)
-        }
+        book_to_idx = {book_id: index for index, book_id in enumerate(book_ids)}
+        idx_to_book = {index: book_id for index, book_id in enumerate(book_ids)}
         user_item = csr_matrix((1, 4))
         book_tfidf = csr_matrix(
             [
@@ -372,13 +353,9 @@ def test_individual_feedback_evaluation_uses_only_training_events():
     assert len(calls) == 2
     assert calls[0] == []
     assert len(calls[1]) == 3
-    assert all(
-        event["event_id"] not in {"4", "5"}
-        for event in calls[1]
-    )
+    assert all(event["event_id"] not in {"4", "5"} for event in calls[1])
 
     assert set(results.index) == {"baseline", "feedback"}
-
 
 
 def test_individual_feedback_evaluation_measures_negative_exposure():
@@ -386,14 +363,8 @@ def test_individual_feedback_evaluation_measures_negative_exposure():
 
     class FakeRecommender:
         user_to_idx = {"1": 0}
-        book_to_idx = {
-            book_id: index
-            for index, book_id in enumerate(book_ids)
-        }
-        idx_to_book = {
-            index: book_id
-            for index, book_id in enumerate(book_ids)
-        }
+        book_to_idx = {book_id: index for index, book_id in enumerate(book_ids)}
+        idx_to_book = {index: book_id for index, book_id in enumerate(book_ids)}
         user_item = csr_matrix((1, 4))
         book_tfidf = csr_matrix(
             [

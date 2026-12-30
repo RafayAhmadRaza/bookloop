@@ -1,4 +1,3 @@
-
 import numpy as np
 from scipy.sparse import csr_matrix
 
@@ -8,12 +7,8 @@ def prepare_interactions(books_model, ratings_model, train_ratings):
     book_ids = np.sort(books_model.book_id.unique())
     user_ids = np.sort(ratings_model.user_id.unique())
 
-    book_to_idx = {
-        int(value): i for i, value in enumerate(book_ids)
-    }
-    user_to_idx = {
-        int(value): i for i, value in enumerate(user_ids)
-    }
+    book_to_idx = {int(value): i for i, value in enumerate(book_ids)}
+    user_to_idx = {int(value): i for i, value in enumerate(user_ids)}
 
     def encode_interactions(frame, value_column="rating"):
         rows = frame["user_id"].map(user_to_idx).to_numpy(dtype=np.int32)
@@ -34,9 +29,7 @@ def prepare_interactions(books_model, ratings_model, train_ratings):
         0.0,
     ).astype("float32")
 
-    positive_train = train_positive[
-        train_positive.preference > 0
-    ].copy()
+    positive_train = train_positive[train_positive.preference > 0].copy()
 
     user_item = encode_interactions(
         positive_train,

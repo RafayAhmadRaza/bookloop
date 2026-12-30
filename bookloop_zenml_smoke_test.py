@@ -1,7 +1,7 @@
 from zenml import pipeline, step
 
 
-@step(experiment_tracker="bookloop_mlflow",enable_cache=False)
+@step(experiment_tracker="bookloop_mlflow", enable_cache=False)
 def smoke_step() -> str:
     message = "BookLoop ZenML + MLflow integration works!"
     print(message)

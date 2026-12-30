@@ -1,12 +1,11 @@
-
 import mlflow
 import pandas as pd
 import pytest
 
 from bookloop.data.feedback import FeedbackStore
-from bookloop.pipelines.hybrid_training import prepare_feedback
-from bookloop.pipelines.hybrid_training import evaluate_feedback_model
 from bookloop.pipelines import hybrid_training
+from bookloop.pipelines.hybrid_training import evaluate_feedback_model, prepare_feedback
+
 
 @pytest.fixture
 def feedback_db(tmp_path):
@@ -158,9 +157,7 @@ def test_evaluate_feedback_model_with_events(
 
     assert logged_metrics["feedback_eval_positive_rate"] == 0.5
     assert logged_metrics["feedback_eval_negative_rate"] == 0.5
-    assert logged_metrics[
-        "feedback_eval_hybrid_hybrid-v1_preference_events"
-    ] == 2.0
+    assert logged_metrics["feedback_eval_hybrid_hybrid-v1_preference_events"] == 2.0
 
 
 def test_check_feedback_eligibility_with_empty_database(monkeypatch):

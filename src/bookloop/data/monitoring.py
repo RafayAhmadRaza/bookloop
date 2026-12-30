@@ -1,9 +1,9 @@
-from datetime import datetime, timezone, timedelta
-from collections import Counter
-from statistics import median
-from pathlib import Path
 import math
 import sqlite3
+from collections import Counter
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from statistics import median
 
 
 class MonitoringStore:
@@ -79,7 +79,7 @@ class MonitoringStore:
             raise ValueError("Duration must be a finite, non-negative number.")
 
         event = {
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(UTC).isoformat(),
             "method": method.upper(),
             "endpoint": endpoint,
             "status_code": status_code,
@@ -146,28 +146,20 @@ class MonitoringStore:
                 "by_endpoint": {},
                 "by_method": {},
                 "by_status_code": {},
-                "by_day":{},
+                "by_day": {},
                 "daily_metrics": {},
             }
 
         statuses = [event["status_code"] for event in events]
-        durations = sorted(
-            event["duration_ms"] for event in events
-        )
+        durations = sorted(event["duration_ms"] for event in events)
 
         total = len(events)
         client_errors = sum(400 <= status < 500 for status in statuses)
         server_errors = sum(500 <= status < 600 for status in statuses)
 
-        endpoint_counts = Counter(
-            event["endpoint"] for event in events
-        )
-        method_counts = Counter(
-            event["method"] for event in events
-        )
-        status_counts = Counter(
-            str(event["status_code"]) for event in events
-        )
+        endpoint_counts = Counter(event["endpoint"] for event in events)
+        method_counts = Counter(event["method"] for event in events)
+        status_counts = Counter(str(event["status_code"]) for event in events)
 
         p95_index = max(
             0,
@@ -187,9 +179,7 @@ class MonitoringStore:
                 }
 
             daily_metrics[day]["total_requests"] += 1
-            daily_metrics[day]["errors"] += int(
-                event["status_code"] >= 400
-            )
+            daily_metrics[day]["errors"] += int(event["status_code"] >= 400)
             daily_metrics[day]["total_latency_ms"] += event["duration_ms"]
 
         for metrics in daily_metrics.values():
@@ -207,9 +197,7 @@ class MonitoringStore:
 
         return {
             "total_requests": total,
-            "successful_requests": sum(
-                200 <= status < 400 for status in statuses
-            ),
+            "successful_requests": sum(200 <= status < 400 for status in statuses),
             "client_errors": client_errors,
             "server_errors": server_errors,
             "error_rate": round(
@@ -225,8 +213,7 @@ class MonitoringStore:
             "by_method": dict(method_counts),
             "by_status_code": dict(status_counts),
             "by_day": {
-                day: metrics["total_requests"]
-                for day, metrics in daily_metrics.items()
+                day: metrics["total_requests"] for day, metrics in daily_metrics.items()
             },
             "daily_metrics": daily_metrics,
         }
@@ -238,6 +225,7 @@ class MonitoringStore:
             "requests": self.get_request_summary(),
             "feedback": feedback_store.get_feedback_summary(),
         }
+
     def detect_behavior_changes(
         self,
         feedback_store,
@@ -246,7 +234,7 @@ class MonitoringStore:
         """Compare the latest seven days with the preceding seven days."""
 
         if reference_date is None:
-            reference_date = datetime.now(timezone.utc).date()
+            reference_date = datetime.now(UTC).date()
 
         if isinstance(reference_date, datetime):
             reference_date = reference_date.date()
@@ -275,8 +263,7 @@ class MonitoringStore:
             total = sum(day["total_requests"] for day in days)
             errors = sum(day["errors"] for day in days)
             latency_total = sum(
-                day["average_latency_ms"] * day["total_requests"]
-                for day in days
+                day["average_latency_ms"] * day["total_requests"] for day in days
             )
 
             return {
@@ -317,24 +304,28 @@ class MonitoringStore:
         def compare_volume(name, current, baseline):
             if baseline == 0:
                 if current > 0:
-                    changes.append({
-                        "metric": name,
-                        "change": "increased_from_zero",
-                        "current": current,
-                        "baseline": baseline,
-                    })
+                    changes.append(
+                        {
+                            "metric": name,
+                            "change": "increased_from_zero",
+                            "current": current,
+                            "baseline": baseline,
+                        }
+                    )
                 return
 
             change = (current - baseline) / baseline
 
             if abs(change) >= 0.5:
-                changes.append({
-                    "metric": name,
-                    "change": "increased" if change > 0 else "decreased",
-                    "change_percent": round(change * 100, 2),
-                    "current": current,
-                    "baseline": baseline,
-                })
+                changes.append(
+                    {
+                        "metric": name,
+                        "change": "increased" if change > 0 else "decreased",
+                        "change_percent": round(change * 100, 2),
+                        "current": current,
+                        "baseline": baseline,
+                    }
+                )
 
         if baseline_requests["requests"] >= 10:
             compare_volume(
@@ -349,22 +340,23 @@ class MonitoringStore:
                 current_feedback["total_feedback"],
                 baseline_feedback["total_feedback"],
             )
-        
-                # Detect meaningful increases in API error rate.
+
+            # Detect meaningful increases in API error rate.
         if (
             current_requests["requests"] >= 10
             and baseline_requests["requests"] >= 10
             and current_requests["error_rate"] is not None
             and baseline_requests["error_rate"] is not None
-            and current_requests["error_rate"]
-            - baseline_requests["error_rate"] >= 0.05
+            and current_requests["error_rate"] - baseline_requests["error_rate"] >= 0.05
         ):
-            changes.append({
-                "metric": "error_rate",
-                "change": "increased",
-                "current": current_requests["error_rate"],
-                "baseline": baseline_requests["error_rate"],
-            })
+            changes.append(
+                {
+                    "metric": "error_rate",
+                    "change": "increased",
+                    "current": current_requests["error_rate"],
+                    "baseline": baseline_requests["error_rate"],
+                }
+            )
 
         # Detect significant increases in average API latency.
         if (
@@ -376,61 +368,56 @@ class MonitoringStore:
             and current_requests["average_latency_ms"]
             >= baseline_requests["average_latency_ms"] * 1.5
         ):
-            changes.append({
-                "metric": "average_latency_ms",
-                "change": "increased",
-                "current": current_requests["average_latency_ms"],
-                "baseline": baseline_requests["average_latency_ms"],
-            })
+            changes.append(
+                {
+                    "metric": "average_latency_ms",
+                    "change": "increased",
+                    "current": current_requests["average_latency_ms"],
+                    "baseline": baseline_requests["average_latency_ms"],
+                }
+            )
 
         # Compare feedback types only when both periods have enough data.
         if (
             current_feedback["total_feedback"] >= 5
             and baseline_feedback["total_feedback"] >= 5
         ):
-            all_types = (
-                set(current_feedback["by_type"])
-                | set(baseline_feedback["by_type"])
+            all_types = set(current_feedback["by_type"]) | set(
+                baseline_feedback["by_type"]
             )
 
             for feedback_type in all_types:
-                current_count = current_feedback["by_type"].get(
-                    feedback_type, 0
-                )
-                baseline_count = baseline_feedback["by_type"].get(
-                    feedback_type, 0
-                )
+                current_count = current_feedback["by_type"].get(feedback_type, 0)
+                baseline_count = baseline_feedback["by_type"].get(feedback_type, 0)
 
                 if baseline_count == 0 and current_count > 0:
-                    changes.append({
-                        "metric": f"feedback_type:{feedback_type}",
-                        "change": "increased_from_zero",
-                        "current": current_count,
-                        "baseline": baseline_count,
-                    })
-                elif baseline_count > 0:
-                    change = (
-                        current_count - baseline_count
-                    ) / baseline_count
-
-                    if abs(change) >= 0.5:
-                        changes.append({
+                    changes.append(
+                        {
                             "metric": f"feedback_type:{feedback_type}",
-                            "change": (
-                                "increased" if change > 0 else "decreased"
-                            ),
-                            "change_percent": round(change * 100, 2),
+                            "change": "increased_from_zero",
                             "current": current_count,
                             "baseline": baseline_count,
-                        })
+                        }
+                    )
+                elif baseline_count > 0:
+                    change = (current_count - baseline_count) / baseline_count
+
+                    if abs(change) >= 0.5:
+                        changes.append(
+                            {
+                                "metric": f"feedback_type:{feedback_type}",
+                                "change": ("increased" if change > 0 else "decreased"),
+                                "change_percent": round(change * 100, 2),
+                                "current": current_count,
+                                "baseline": baseline_count,
+                            }
+                        )
 
         return {
             "periods": {
                 "baseline": {
                     "start": baseline_start.isoformat(),
-                    "end": (
-                        current_start - timedelta(days=1)
-                    ).isoformat(),
+                    "end": (current_start - timedelta(days=1)).isoformat(),
                 },
                 "current": {
                     "start": current_start.isoformat(),
@@ -448,7 +435,7 @@ class MonitoringStore:
             "changes_detected": len(changes),
             "changes": changes,
         }
-    
+
     def get_monitoring_report(self, feedback_store) -> dict:
         """Combine request, feedback, and behaviour summaries."""
         return {

@@ -4,7 +4,6 @@ import pandas as pd
 from bookloop.recommenders.evaluation import evaluate_recommendations
 from bookloop.training.evaluation import ranking_metrics
 
-
 DIVERSITY_METRICS = (
     "unique_author_ratio",
     "author_concentration",
@@ -25,9 +24,7 @@ def _validate_recommendations(
 
     for user_id, indices in recommendations.items():
         if not isinstance(indices, (list, tuple, np.ndarray)):
-            raise ValueError(
-                f"recommendations for user {user_id} must be a sequence"
-            )
+            raise ValueError(f"recommendations for user {user_id} must be a sequence")
 
         normalized = []
 
@@ -38,16 +35,12 @@ def _validate_recommendations(
                 or index < 0
                 or index >= book_count
             ):
-                raise ValueError(
-                    f"invalid book index for user {user_id}: {index}"
-                )
+                raise ValueError(f"invalid book index for user {user_id}: {index}")
 
             normalized.append(int(index))
 
         if len(normalized) != len(set(normalized)):
-            raise ValueError(
-                f"duplicate recommendations for user {user_id}"
-            )
+            raise ValueError(f"duplicate recommendations for user {user_id}")
 
         validated[user_id] = normalized[:top_k]
 
@@ -77,9 +70,8 @@ def _evaluate_diversity(
             }
         )
 
-        user_recommendations["authors"] = (
-            user_recommendations["book_id"]
-            .map(catalogue_by_id["authors"])
+        user_recommendations["authors"] = user_recommendations["book_id"].map(
+            catalogue_by_id["authors"]
         )
 
         metrics = evaluate_recommendations(
@@ -97,9 +89,7 @@ def _evaluate_diversity(
         for name, values in metric_values.items()
     }
 
-    results["catalogue_coverage"] = (
-        len(recommended_ids) / len(catalogue)
-    )
+    results["catalogue_coverage"] = len(recommended_ids) / len(catalogue)
     results["recommendation_count"] = recommendation_count
 
     return results
@@ -147,7 +137,6 @@ def evaluate_feedback_recommendations(
 
     if not catalogue_ids.issubset(expected_ids):
         raise ValueError("catalogue contains unexpected book IDs")
-
 
     baseline = _validate_recommendations(
         baseline_recommendations,
@@ -253,10 +242,7 @@ def split_user_feedback(
         train_events = events[:split_index]
         held_out_events = events[split_index:]
 
-        if not any(
-            event["feedback_type"] == "like"
-            for event in held_out_events
-        ):
+        if not any(event["feedback_type"] == "like" for event in held_out_events):
             continue
 
         splits[user_id] = (train_events, held_out_events)
@@ -278,10 +264,12 @@ def evaluate_individual_feedback_recommendations(
     if top_k <= 0:
         raise ValueError("top_k must be positive")
 
-    book_ids = np.asarray([
-        recommender.idx_to_book[index]
-        for index in range(len(recommender.idx_to_book))
-    ])
+    book_ids = np.asarray(
+        [
+            recommender.idx_to_book[index]
+            for index in range(len(recommender.idx_to_book))
+        ]
+    )
 
     splits = split_user_feedback(
         feedback_events,
@@ -307,13 +295,10 @@ def evaluate_individual_feedback_recommendations(
 
         seen_indices = recommender.user_item[user_idx].indices
         seen_book_ids = {
-            str(recommender.idx_to_book[int(index)])
-            for index in seen_indices
+            str(recommender.idx_to_book[int(index)]) for index in seen_indices
         }
 
-        excluded = set(
-            (exclude_book_ids_by_user or {}).get(user_id, set())
-        )
+        excluded = set((exclude_book_ids_by_user or {}).get(user_id, set()))
         excluded.update(seen_book_ids)
 
         # Only evaluate books the recommender can actually recommend.
@@ -328,7 +313,8 @@ def evaluate_individual_feedback_recommendations(
         negative = {
             str(event["book_id"])
             for event in held_out_events
-            if event["feedback_type"] in {
+            if event["feedback_type"]
+            in {
                 "dislike",
                 "not_interested",
             }
@@ -357,25 +343,19 @@ def evaluate_individual_feedback_recommendations(
         personalized_ids = personalized["id"].astype(str).tolist()
 
         baseline_recommendations[user_id] = [
-            recommender.book_to_idx[book_id]
-            for book_id in baseline_ids
+            recommender.book_to_idx[book_id] for book_id in baseline_ids
         ]
 
         personalized_recommendations[user_id] = [
-            recommender.book_to_idx[book_id]
-            for book_id in personalized_ids
+            recommender.book_to_idx[book_id] for book_id in personalized_ids
         ]
 
-        relevant_by_user[user_id] = {
-            int(book_id) for book_id in relevant
-        }
+        relevant_by_user[user_id] = {int(book_id) for book_id in relevant}
 
         negative_by_user[user_id] = negative
 
     if not baseline_recommendations:
-        raise ValueError(
-            "No eligible users or held-out relevant books for evaluation"
-        )
+        raise ValueError("No eligible users or held-out relevant books for evaluation")
 
     results = evaluate_feedback_recommendations(
         baseline_recommendations=baseline_recommendations,
@@ -394,16 +374,12 @@ def evaluate_individual_feedback_recommendations(
         exposures = []
 
         for user_id, indices in recommendations.items():
-            recommended_ids = {
-                str(book_ids[index])
-                for index in indices
-            }
+            recommended_ids = {str(book_ids[index]) for index in indices}
 
             negative_ids = negative_by_user[user_id]
 
             exposures.append(
-                len(recommended_ids & negative_ids)
-                / len(recommended_ids)
+                len(recommended_ids & negative_ids) / len(recommended_ids)
                 if recommended_ids
                 else 0.0
             )

@@ -10,9 +10,7 @@ class GoodbooksV2Recommender:
 
     def __init__(
         self,
-        artifact_dir: str | Path = (
-            "artifacts/candidates/goodbooks_v2_pipeline_test"
-        ),
+        artifact_dir: str | Path = ("artifacts/candidates/goodbooks_v2_pipeline_test"),
     ):
         self.artifact_dir = Path(artifact_dir)
         self._load_artifacts()
@@ -27,10 +25,7 @@ class GoodbooksV2Recommender:
             "books_metadata.csv",
         ]
 
-        missing = [
-            name for name in required_files
-            if not (base / name).is_file()
-        ]
+        missing = [name for name in required_files if not (base / name).is_file()]
 
         if missing:
             raise FileNotFoundError(
@@ -59,8 +54,7 @@ class GoodbooksV2Recommender:
             raise ValueError("Feature names are not unique.")
 
         self.feature_to_idx = {
-            name: index
-            for index, name in enumerate(self.feature_names)
+            name: index for index, name in enumerate(self.feature_names)
         }
 
         metadata = pd.read_csv(base / "books_metadata.csv")
@@ -74,9 +68,7 @@ class GoodbooksV2Recommender:
         missing_books = set(self.book_ids) - set(metadata.index)
 
         if missing_books:
-            raise ValueError(
-                f"{len(missing_books)} matrix books are missing metadata."
-            )
+            raise ValueError(f"{len(missing_books)} matrix books are missing metadata.")
 
         # Reorder metadata to match the exact TF-IDF matrix row order.
         self.books = metadata.loc[self.book_ids].reset_index()
@@ -122,21 +114,17 @@ class GoodbooksV2Recommender:
         # Normalize the profile before comparing it with book vectors.
         profile /= np.linalg.norm(profile)
 
-        scores = np.asarray(
-            self.item_tfidf @ profile
-        ).ravel()
+        scores = np.asarray(self.item_tfidf @ profile).ravel()
 
         # Ignore books with no overlap with the selected preferences.
         candidate_indices = np.flatnonzero(scores > 0)
 
         if len(candidate_indices) == 0:
-            raise ValueError(
-                "No books matched the selected preferences."
-            )
+            raise ValueError("No books matched the selected preferences.")
 
-        ranked_indices = candidate_indices[
-            np.argsort(scores[candidate_indices])[::-1]
-        ][:top_n]
+        ranked_indices = candidate_indices[np.argsort(scores[candidate_indices])[::-1]][
+            :top_n
+        ]
 
         results = self.books.iloc[ranked_indices].copy()
         results["score"] = scores[ranked_indices]

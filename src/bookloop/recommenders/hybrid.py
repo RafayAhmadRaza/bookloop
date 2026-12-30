@@ -1,12 +1,9 @@
-
-from pathlib import Path
 import json
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from scipy.sparse import load_npz
-
-
 
 
 class HybridRecommender:
@@ -25,24 +22,14 @@ class HybridRecommender:
         if not np.isfinite(cf_weight) or not 0.0 <= cf_weight <= 1.0:
             raise ValueError("cf_weight must be finite and between 0 and 1.")
 
-        if (
-            not np.isfinite(content_weight)
-            or not 0.0 <= content_weight <= 1.0
-        ):
-            raise ValueError(
-                "content_weight must be finite and between 0 and 1."
-            )
+        if not np.isfinite(content_weight) or not 0.0 <= content_weight <= 1.0:
+            raise ValueError("content_weight must be finite and between 0 and 1.")
 
         if not np.isclose(cf_weight + content_weight, 1.0):
             raise ValueError("CF and content weights must sum to 1.")
 
-        if (
-            not np.isfinite(feedback_weight)
-            or not 0.0 <= feedback_weight < 1.0
-        ):
-            raise ValueError(
-                "feedback_weight must be finite and between 0 and 1."
-            )
+        if not np.isfinite(feedback_weight) or not 0.0 <= feedback_weight < 1.0:
+            raise ValueError("feedback_weight must be finite and between 0 and 1.")
 
         if feedback_weight > 0 and feedback_scores_path is None:
             raise ValueError(
@@ -54,8 +41,7 @@ class HybridRecommender:
             or not 0.0 <= personal_feedback_weight < 1.0
         ):
             raise ValueError(
-                "personal_feedback_weight must be finite "
-                "and between 0 and 1."
+                "personal_feedback_weight must be finite and between 0 and 1."
             )
 
         if (
@@ -63,21 +49,16 @@ class HybridRecommender:
             or isinstance(min_personal_feedback_events, bool)
             or min_personal_feedback_events < 1
         ):
-            raise ValueError(
-                "min_personal_feedback_events must be a positive integer."
-            )
+            raise ValueError("min_personal_feedback_events must be a positive integer.")
 
         self.personal_feedback_weight = personal_feedback_weight
         self.min_personal_feedback_events = min_personal_feedback_events
-
 
         self.artifact_dir = Path(artifact_dir)
         self.cf_weight = cf_weight
         self.content_weight = content_weight
         self.feedback_scores_path = (
-            Path(feedback_scores_path)
-            if feedback_scores_path is not None
-            else None
+            Path(feedback_scores_path) if feedback_scores_path is not None else None
         )
         self.feedback_weight = feedback_weight
 
@@ -119,8 +100,7 @@ class HybridRecommender:
         self.books = pd.read_csv(base / "books_metadata.csv")
 
         self.idx_to_book = {
-            index: book_id
-            for book_id, index in self.book_to_idx.items()
+            index: book_id for book_id, index in self.book_to_idx.items()
         }
 
         self._validate_artifacts()
@@ -145,8 +125,7 @@ class HybridRecommender:
         for name, expected in expected_shapes.items():
             if actual_shapes[name] != expected:
                 raise ValueError(
-                    f"{name} has shape {actual_shapes[name]}, "
-                    f"expected {expected}"
+                    f"{name} has shape {actual_shapes[name]}, expected {expected}"
                 )
 
         if len(self.user_to_idx) != n_users:
@@ -159,6 +138,7 @@ class HybridRecommender:
             set(self.books["id"].astype(str))
         ):
             raise ValueError("Book mapping and metadata IDs do not match.")
+
     def _load_feedback_scores(self):
         """Load feedback scores and align them with production book indices."""
 
@@ -220,7 +200,6 @@ class HybridRecommender:
             dtype=np.float64,
         )
 
-
     @staticmethod
     def _normalize(scores: np.ndarray) -> np.ndarray:
         maximum = scores.max()
@@ -254,9 +233,7 @@ class HybridRecommender:
             if book_idx is None:
                 continue
 
-            weighted_profiles.append(
-                weight * self.book_tfidf[book_idx]
-            )
+            weighted_profiles.append(weight * self.book_tfidf[book_idx])
             total_weight += abs(weight)
 
         if not weighted_profiles or total_weight == 0:
@@ -264,9 +241,7 @@ class HybridRecommender:
 
         user_profile = sum(weighted_profiles) / total_weight
 
-        scores = (
-            user_profile @ self.book_tfidf.T
-        ).toarray().ravel()
+        scores = (user_profile @ self.book_tfidf.T).toarray().ravel()
 
         return self._normalize(scores)
 
@@ -290,37 +265,33 @@ class HybridRecommender:
         user_idx = self.user_to_idx[user_id]
 
         # Collaborative filtering scores
-        cf_scores = (
-            self.user_item[user_idx] @ self.item_similarity
-        ).toarray().ravel()
+        cf_scores = (self.user_item[user_idx] @ self.item_similarity).toarray().ravel()
 
         # Content-based scores
         content_scores = (
-            self.content_profiles[user_idx] @ self.book_tfidf.T
-        ).toarray().ravel()
+            (self.content_profiles[user_idx] @ self.book_tfidf.T).toarray().ravel()
+        )
 
         # Normalize and combine
         cf_scores = self._normalize(cf_scores)
         content_scores = self._normalize(content_scores)
 
         hybrid_scores = (1.0 - self.feedback_weight) * (
-            self.cf_weight * cf_scores
-            + self.content_weight * content_scores
+            self.cf_weight * cf_scores + self.content_weight * content_scores
         )
 
         # Apply aggregate feedback scores, if enabled
         if self.feedback_scores is not None:
             feedback_scores = self._normalize(self.feedback_scores)
 
-            hybrid_scores += (
-                self.feedback_weight * feedback_scores
-            )
+            hybrid_scores += self.feedback_weight * feedback_scores
 
         # Keep only valid preference feedback from this user
         usable_feedback = [
             event
             for event in (feedback_events or [])
-            if event.get("feedback_type") in {
+            if event.get("feedback_type")
+            in {
                 "like",
                 "dislike",
                 "not_interested",
@@ -333,15 +304,12 @@ class HybridRecommender:
             self.personal_feedback_weight > 0
             and len(usable_feedback) >= self.min_personal_feedback_events
         ):
-            personal_scores = self._personal_feedback_scores(
-                usable_feedback
-            )
+            personal_scores = self._personal_feedback_scores(usable_feedback)
 
             if personal_scores is not None:
                 hybrid_scores = (
-                    (1.0 - self.personal_feedback_weight) * hybrid_scores
-                    + self.personal_feedback_weight * personal_scores
-                )
+                    1.0 - self.personal_feedback_weight
+                ) * hybrid_scores + self.personal_feedback_weight * personal_scores
 
         # Exclude books already present in the training history
         seen_books = self.user_item[user_idx].indices
@@ -361,23 +329,16 @@ class HybridRecommender:
         top_indices = np.argsort(hybrid_scores)[-top_n:][::-1]
 
         # Convert matrix indices into internal book IDs
-        top_book_ids = [
-            self.idx_to_book[int(index)]
-            for index in top_indices
-        ]
+        top_book_ids = [self.idx_to_book[int(index)] for index in top_indices]
 
         score_lookup = {
             self.idx_to_book[int(index)]: float(hybrid_scores[index])
             for index in top_indices
         }
 
-        results = self.books[
-            self.books["id"].astype(str).isin(top_book_ids)
-        ].copy()
+        results = self.books[self.books["id"].astype(str).isin(top_book_ids)].copy()
 
-        results["score"] = (
-            results["id"].astype(str).map(score_lookup)
-        )
+        results["score"] = results["id"].astype(str).map(score_lookup)
 
         results = results.sort_values("score", ascending=False)
 

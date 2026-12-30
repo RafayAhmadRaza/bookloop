@@ -2,12 +2,10 @@ import json
 import os
 import shutil
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 
-from datetime import datetime, timezone
-
 from bookloop.recommenders.hybrid import HybridRecommender
-
 from bookloop.training.manifest import (
     create_artifact_manifest,
     verify_artifact_manifest,
@@ -37,14 +35,12 @@ def initialize_production_versions(
         )
 
     if legacy_dir.exists():
-        raise FileExistsError(
-            f"Legacy version already exists: {legacy_dir}"
-        )
+        raise FileExistsError(f"Legacy version already exists: {legacy_dir}")
 
     if original_backup.exists():
         raise FileExistsError(
             f"Original production backup already exists: {original_backup}"
-    )
+        )
 
     versions_dir.mkdir(parents=True, exist_ok=True)
 
@@ -59,9 +55,7 @@ def initialize_production_versions(
         verification = verify_artifact_manifest(staging_dir)
 
         if not verification["valid"]:
-            raise ValueError(
-                f"Legacy artifact verification failed: {verification}"
-            )
+            raise ValueError(f"Legacy artifact verification failed: {verification}")
 
         # Publish the verified version without replacing existing data.
         staging_dir.rename(legacy_dir)
@@ -86,7 +80,6 @@ def initialize_production_versions(
         # The verified legacy copy is now active.
         # preserve the original production dirctory for recovery.
 
-
         return legacy_dir
 
     finally:
@@ -95,7 +88,6 @@ def initialize_production_versions(
 
         if temporary_link.is_symlink():
             temporary_link.unlink()
-
 
 
 def promote_candidate(
@@ -115,14 +107,10 @@ def promote_candidate(
     versions_dir = production_dir / "versions"
 
     if not active_dir.is_symlink():
-        raise ValueError(
-            "Production must use a symlink before promoting candidates."
-        )
+        raise ValueError("Production must use a symlink before promoting candidates.")
 
     if not active_dir.resolve().is_dir():
-        raise FileNotFoundError(
-            "The active production version does not exist."
-        )
+        raise FileNotFoundError("The active production version does not exist.")
 
     if active_dir.resolve().parent != versions_dir.resolve():
         raise ValueError(
@@ -131,9 +119,7 @@ def promote_candidate(
         )
 
     if not serving_dir.is_dir():
-        raise FileNotFoundError(
-            f"Serving artifacts not found: {serving_dir}"
-        )
+        raise FileNotFoundError(f"Serving artifacts not found: {serving_dir}")
 
     if not 0 <= cf_weight <= 1 or not 0 <= content_weight <= 1:
         raise ValueError("Hybrid weights must be between 0 and 1.")
@@ -145,20 +131,16 @@ def promote_candidate(
         raise ValueError("Feedback weight must be between 0 and 1.")
 
     if feedback_weight > 0 and feedback_scores_path is None:
-        raise ValueError(
-            "feedback_scores_path is required when feedback is enabled."
-        )
+        raise ValueError("feedback_scores_path is required when feedback is enabled.")
 
     # Verify the source candidate before copying it.
     verification = verify_artifact_manifest(serving_dir)
 
     if not verification["valid"]:
-        raise ValueError(
-            f"Serving artifact verification failed: {verification}"
-        )
+        raise ValueError(f"Serving artifact verification failed: {verification}")
 
     # Generate a unique, readable version identifier.
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     version_name = f"v{timestamp}-{uuid.uuid4().hex[:8]}"
 
     versions_dir.mkdir(parents=True, exist_ok=True)
@@ -168,9 +150,7 @@ def promote_candidate(
     temporary_link = production_dir / f".hybrid-link-{uuid.uuid4().hex}"
 
     if version_dir.exists():
-        raise FileExistsError(
-            f"Production version already exists: {version_dir}"
-        )
+        raise FileExistsError(f"Production version already exists: {version_dir}")
 
     try:
         # Copy candidate into an isolated staging directory.
@@ -230,14 +210,10 @@ def rollback_production(
     active_dir = production_dir / "hybrid"
 
     if not active_dir.is_symlink():
-        raise ValueError(
-            "Production must use a symlink before rollback."
-        )
+        raise ValueError("Production must use a symlink before rollback.")
 
     if active_dir.resolve().parent != versions_dir.resolve():
-        raise ValueError(
-            "Active production symlink must point inside versions."
-        )
+        raise ValueError("Active production symlink must point inside versions.")
 
     if (
         not target_version
@@ -251,9 +227,7 @@ def rollback_production(
     target_dir = versions_dir / target_version
 
     if target_dir.is_symlink() or not target_dir.is_dir():
-        raise FileNotFoundError(
-            f"Production version does not exist: {target_version}"
-        )
+        raise FileNotFoundError(f"Production version does not exist: {target_version}")
 
     if target_dir.parent.resolve() != versions_dir.resolve():
         raise ValueError("Invalid production version location.")
@@ -261,9 +235,7 @@ def rollback_production(
     verification = verify_artifact_manifest(target_dir)
 
     if not verification["valid"]:
-        raise ValueError(
-            f"Production version verification failed: {target_version}"
-        )
+        raise ValueError(f"Production version verification failed: {target_version}")
 
     config_path = target_dir / "model_config.json"
 
@@ -287,13 +259,10 @@ def rollback_production(
             "feedback_weight",
         }
 
-        if (
-            not isinstance(loaded_config, dict)
-            or not required_keys.issubset(loaded_config)
+        if not isinstance(loaded_config, dict) or not required_keys.issubset(
+            loaded_config
         ):
-            raise ValueError(
-                f"Invalid model configuration: {config_path}"
-            )
+            raise ValueError(f"Invalid model configuration: {config_path}")
 
         model_config = loaded_config
 
@@ -308,9 +277,7 @@ def rollback_production(
     if active_dir.resolve() == target_dir.resolve():
         return target_dir
 
-    temporary_link = production_dir / (
-        f".hybrid-link-{uuid.uuid4().hex}"
-    )
+    temporary_link = production_dir / (f".hybrid-link-{uuid.uuid4().hex}")
 
     try:
         temporary_link.symlink_to(

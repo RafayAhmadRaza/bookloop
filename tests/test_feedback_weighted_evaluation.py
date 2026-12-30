@@ -1,4 +1,3 @@
-
 import numpy as np
 import pytest
 from scipy.sparse import csr_matrix, eye
@@ -82,9 +81,7 @@ def _evaluation_inputs():
 
 
 def test_evaluate_weight_grid_returns_two_values_without_feedback():
-    results, recommendations = evaluate_weight_grid(
-        **_evaluation_inputs()
-    )
+    results, recommendations = evaluate_weight_grid(**_evaluation_inputs())
 
     assert len(results) == 1
     assert 0.5 in recommendations

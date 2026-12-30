@@ -1,4 +1,3 @@
-
 import pandas as pd
 import pytest
 
@@ -75,9 +74,7 @@ def test_evaluate_feedback_by_model(feedback_events):
     assert isinstance(breakdown, pd.DataFrame)
     assert len(breakdown) == 2
 
-    hybrid = breakdown[
-        breakdown["source"] == "hybrid"
-    ].iloc[0]
+    hybrid = breakdown[breakdown["source"] == "hybrid"].iloc[0]
 
     assert hybrid["model_version"] == "hybrid-v1"
     assert hybrid["total_events"] == 4
@@ -86,9 +83,7 @@ def test_evaluate_feedback_by_model(feedback_events):
     assert hybrid["positive_events"] == 1
     assert hybrid["negative_events"] == 2
 
-    cold_start = breakdown[
-        breakdown["source"] == "cold_start"
-    ].iloc[0]
+    cold_start = breakdown[breakdown["source"] == "cold_start"].iloc[0]
 
     assert cold_start["model_version"] == "goodbooks-v2-v1"
     assert cold_start["positive_events"] == 1

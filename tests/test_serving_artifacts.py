@@ -1,4 +1,3 @@
-
 import json
 
 import pandas as pd
@@ -15,43 +14,49 @@ def candidate_dir(tmp_path):
     candidate = tmp_path / "candidate"
     candidate.mkdir()
 
-    pd.DataFrame({"user_id": [1, 2]}).to_csv(
-        candidate / "user_ids.csv", index=False
-    )
+    pd.DataFrame({"user_id": [1, 2]}).to_csv(candidate / "user_ids.csv", index=False)
     pd.DataFrame({"book_id": [101, 102, 103]}).to_csv(
         candidate / "book_ids.csv", index=False
     )
 
-    pd.DataFrame({
-        "book_id": [101, 102, 103],
-        "title": ["Book A", "Book B", "Book C"],
-        "authors": ["Author A", "Author B", "Author C"],
-    }).to_csv(candidate / "books_metadata.csv", index=False)
+    pd.DataFrame(
+        {
+            "book_id": [101, 102, 103],
+            "title": ["Book A", "Book B", "Book C"],
+            "authors": ["Author A", "Author B", "Author C"],
+        }
+    ).to_csv(candidate / "books_metadata.csv", index=False)
 
     save_npz(
         candidate / "user_item_train.npz",
-        csr_matrix([
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-        ]),
+        csr_matrix(
+            [
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+            ]
+        ),
     )
 
     save_npz(
         candidate / "item_similarity.npz",
-        csr_matrix([
-            [1.0, 0.2, 0.1],
-            [0.2, 1.0, 0.3],
-            [0.1, 0.3, 1.0],
-        ]),
+        csr_matrix(
+            [
+                [1.0, 0.2, 0.1],
+                [0.2, 1.0, 0.3],
+                [0.1, 0.3, 1.0],
+            ]
+        ),
     )
 
     save_npz(
         candidate / "item_tfidf.npz",
-        csr_matrix([
-            [1.0, 0.0],
-            [0.0, 1.0],
-            [0.5, 0.5],
-        ]),
+        csr_matrix(
+            [
+                [1.0, 0.0],
+                [0.0, 1.0],
+                [0.5, 0.5],
+            ]
+        ),
     )
 
     config = {
@@ -89,9 +94,7 @@ def test_export_creates_valid_serving_artifacts(
         "artifact_manifest.json",
     }
 
-    assert expected_files == {
-        path.name for path in serving_dir.iterdir()
-    }
+    assert expected_files == {path.name for path in serving_dir.iterdir()}
 
     assert result["manifest"]["valid"] is True
     assert result["n_users"] == 2

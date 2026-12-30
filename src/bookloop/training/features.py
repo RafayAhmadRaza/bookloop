@@ -1,4 +1,3 @@
-
 import numpy as np
 import pandas as pd
 from scipy.sparse import csr_matrix
@@ -12,8 +11,7 @@ def build_tag_features(
     """Normalize tag names and build the tag-to-feature mapping."""
 
     tag_frequency = (
-        book_tags_named
-        .groupby(["tag_id", "tag_name"], as_index=False)["count"]
+        book_tags_named.groupby(["tag_id", "tag_name"], as_index=False)["count"]
         .sum()
         .rename(columns={"count": "total_count"})
     )
@@ -28,24 +26,14 @@ def build_tag_features(
 
     tag_frequency = tag_frequency.loc[
         (tag_frequency["feature_name"] != "")
-        & (
-            tag_frequency["total_count"]
-            >= min_tag_total_count
-        )
+        & (tag_frequency["total_count"] >= min_tag_total_count)
     ].copy()
 
-    feature_names = sorted(
-        tag_frequency["feature_name"].unique()
-    )
+    feature_names = sorted(tag_frequency["feature_name"].unique())
 
-    feature_to_idx = {
-        feature: index
-        for index, feature in enumerate(feature_names)
-    }
+    feature_to_idx = {feature: index for index, feature in enumerate(feature_names)}
 
-    tag_to_feature = tag_frequency[
-        ["tag_id", "feature_name"]
-    ].copy()
+    tag_to_feature = tag_frequency[["tag_id", "feature_name"]].copy()
 
     return {
         "tag_frequency": tag_frequency,
@@ -73,46 +61,25 @@ def build_content_matrix(
         validate="many_to_one",
     )
 
-    content_assignments = (
-        content_assignments
-        .groupby(
-            ["book_id", "feature_name"],
-            as_index=False,
-        )["count"]
-        .sum()
+    content_assignments = content_assignments.groupby(
+        ["book_id", "feature_name"],
+        as_index=False,
+    )["count"].sum()
+
+    book_to_idx = {book_id: index for index, book_id in enumerate(book_ids)}
+
+    content_assignments["book_idx"] = content_assignments["book_id"].map(book_to_idx)
+
+    content_assignments["feature_idx"] = content_assignments["feature_name"].map(
+        feature_to_idx
     )
 
-    book_to_idx = {
-        book_id: index
-        for index, book_id in enumerate(book_ids)
-    }
+    if content_assignments[["book_idx", "feature_idx"]].isna().any().any():
+        raise ValueError("Some content assignments could not be indexed.")
 
-    content_assignments["book_idx"] = (
-        content_assignments["book_id"].map(book_to_idx)
-    )
-
-    content_assignments["feature_idx"] = (
-        content_assignments["feature_name"].map(feature_to_idx)
-    )
-
-    if content_assignments[
-        ["book_idx", "feature_idx"]
-    ].isna().any().any():
-        raise ValueError(
-            "Some content assignments could not be indexed."
-        )
-
-    rows = content_assignments["book_idx"].to_numpy(
-        dtype=np.int32
-    )
-    columns = content_assignments["feature_idx"].to_numpy(
-        dtype=np.int32
-    )
-    values = np.log1p(
-        content_assignments["count"].to_numpy(
-            dtype=np.float32
-        )
-    )
+    rows = content_assignments["book_idx"].to_numpy(dtype=np.int32)
+    columns = content_assignments["feature_idx"].to_numpy(dtype=np.int32)
+    values = np.log1p(content_assignments["count"].to_numpy(dtype=np.float32))
 
     content_counts = csr_matrix(
         (values, (rows, columns)),
@@ -126,9 +93,7 @@ def build_content_matrix(
         smooth_idf=True,
     )
 
-    item_tfidf = tfidf_transformer.fit_transform(
-        content_counts
-    ).tocsr()
+    item_tfidf = tfidf_transformer.fit_transform(content_counts).tocsr()
 
     if content_counts.shape != item_tfidf.shape:
         raise ValueError("Content matrix and TF-IDF dimensions differ.")

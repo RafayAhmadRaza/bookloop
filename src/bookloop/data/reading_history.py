@@ -1,8 +1,6 @@
-
-from datetime import datetime, timezone
-from pathlib import Path
 import sqlite3
-
+from datetime import UTC, datetime
+from pathlib import Path
 
 READING_STATUSES = {
     "read",
@@ -15,9 +13,7 @@ class ReadingHistoryStore:
 
     def __init__(
         self,
-        db_path: str | Path = (
-            "artifacts/reading_history/reading_history.sqlite3"
-        ),
+        db_path: str | Path = ("artifacts/reading_history/reading_history.sqlite3"),
     ):
         self.db_path = Path(db_path)
         self.initialize()
@@ -82,15 +78,13 @@ class ReadingHistoryStore:
             ("started_at", started_at),
             ("finished_at", finished_at),
         ):
-            if value is not None and (
-                not isinstance(value, str) or not value.strip()
-            ):
+            if value is not None and (not isinstance(value, str) or not value.strip()):
                 raise ValueError(f"{field_name} cannot be empty.")
 
         if status == "read" and finished_at is None:
-            finished_at = datetime.now(timezone.utc).isoformat()
+            finished_at = datetime.now(UTC).isoformat()
 
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
 
         entry = {
             "user_id": str(user_id),
@@ -186,10 +180,7 @@ class ReadingHistoryStore:
 
         history = self.get_history(user_id, status="read")
 
-        return {
-            entry["book_id"]
-            for entry in history
-        }
+        return {entry["book_id"] for entry in history}
 
     def delete_entry(
         self,
@@ -214,16 +205,15 @@ class ReadingHistoryStore:
             )
 
         return cursor.rowcount > 0
+
     def get_excluded_book_ids(
         self,
         user_id: int | str,
     ) -> set[str]:
-            """Return completed and currently-reading books."""
+        """Return completed and currently-reading books."""
 
-            history = self.get_history(user_id)
+        history = self.get_history(user_id)
 
-            return {
-                entry["book_id"]
-                for entry in history
-                if entry["status"] in READING_STATUSES
-            }
+        return {
+            entry["book_id"] for entry in history if entry["status"] in READING_STATUSES
+        }

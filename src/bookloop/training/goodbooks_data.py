@@ -4,10 +4,7 @@ import numpy as np
 import pandas as pd
 import requests
 
-
-DATASET_BASE_URL = (
-    "https://raw.githubusercontent.com/zygmuntz/goodbooks-10k/master"
-)
+DATASET_BASE_URL = "https://raw.githubusercontent.com/zygmuntz/goodbooks-10k/master"
 
 FILES = ("books.csv", "ratings.csv", "book_tags.csv", "tags.csv")
 
@@ -49,14 +46,10 @@ def load_goodbooks_data(
                 response = requests.get(url, timeout=180)
                 response.raise_for_status()
             except requests.RequestException as exc:
-                raise RuntimeError(
-                    f"Failed to download {filename} from {url}"
-                ) from exc
+                raise RuntimeError(f"Failed to download {filename} from {url}") from exc
 
             if not response.content:
-                raise RuntimeError(
-                    f"Downloaded file is empty: {filename}"
-                )
+                raise RuntimeError(f"Downloaded file is empty: {filename}")
 
             path.write_bytes(response.content)
 
@@ -76,9 +69,7 @@ def validate_goodbooks_data(
         missing = required - set(datasets[name].columns)
 
         if missing:
-            raise ValueError(
-                f"{name} is missing required columns: {sorted(missing)}"
-            )
+            raise ValueError(f"{name} is missing required columns: {sorted(missing)}")
 
     books = datasets["books"]
     ratings = datasets["ratings"]
@@ -122,21 +113,15 @@ def validate_goodbooks_data(
         audit[f"{name}_unmatched"] = len(unmatched)
 
         if unmatched:
-            raise ValueError(
-                f"{name} contains {len(unmatched)} unmatched IDs."
-            )
+            raise ValueError(f"{name} contains {len(unmatched)} unmatched IDs.")
 
     audit["duplicate_rating_pairs"] = int(
         ratings.duplicated(["user_id", "book_id"]).sum()
     )
     audit["duplicate_book_tag_pairs"] = int(
-        book_tags.duplicated(
-            ["goodreads_book_id", "tag_id"]
-        ).sum()
+        book_tags.duplicated(["goodreads_book_id", "tag_id"]).sum()
     )
-    audit["negative_tag_counts"] = int(
-        (book_tags["count"] < 0).sum()
-    )
+    audit["negative_tag_counts"] = int((book_tags["count"] < 0).sum())
 
     return audit
 
@@ -161,27 +146,19 @@ def prepare_goodbooks_data(
     audit = validate_goodbooks_data(datasets)
 
     books_model = datasets["books"].copy()
-    ratings_model = datasets["ratings"][
-        ["user_id", "book_id", "rating"]
-    ].copy()
+    ratings_model = datasets["ratings"][["user_id", "book_id", "rating"]].copy()
 
     book_tags_model = datasets["book_tags"][
         ["goodreads_book_id", "tag_id", "count"]
     ].copy()
 
-    book_tags_model = book_tags_model.loc[
-        book_tags_model["count"] >= 0
-    ].copy()
+    book_tags_model = book_tags_model.loc[book_tags_model["count"] >= 0].copy()
 
-    book_tags_model = (
-        book_tags_model
-        .groupby(
-            ["goodreads_book_id", "tag_id"],
-            as_index=False,
-            sort=False,
-        )["count"]
-        .max()
-    )
+    book_tags_model = book_tags_model.groupby(
+        ["goodreads_book_id", "tag_id"],
+        as_index=False,
+        sort=False,
+    )["count"].max()
 
     tags_model = datasets["tags"][["tag_id", "tag_name"]].copy()
 
@@ -195,9 +172,7 @@ def prepare_goodbooks_data(
         (tags_model, ["tag_id"]),
     ]:
         for column in columns:
-            frame[column] = pd.to_numeric(
-                frame[column], errors="raise"
-            ).astype("int64")
+            frame[column] = pd.to_numeric(frame[column], errors="raise").astype("int64")
 
     ratings_model["rating"] = pd.to_numeric(
         ratings_model["rating"], errors="raise"
@@ -207,13 +182,11 @@ def prepare_goodbooks_data(
         book_tags_model["count"], errors="raise"
     ).astype("float32")
 
-    goodreads_to_internal = books_model.set_index(
-        "goodreads_book_id"
-    )["book_id"]
+    goodreads_to_internal = books_model.set_index("goodreads_book_id")["book_id"]
 
-    book_tags_model["book_id"] = book_tags_model[
-        "goodreads_book_id"
-    ].map(goodreads_to_internal)
+    book_tags_model["book_id"] = book_tags_model["goodreads_book_id"].map(
+        goodreads_to_internal
+    )
 
     if book_tags_model["book_id"].isna().any():
         raise ValueError(
@@ -253,31 +226,19 @@ def prepare_goodbooks_data(
 
         held_out = set(map(int, chosen))
 
-        train_indices.extend(
-            index
-            for index in indices
-            if int(index) not in held_out
-        )
+        train_indices.extend(index for index in indices if int(index) not in held_out)
 
-    train_ratings = ratings_model.iloc[
-        train_indices
-    ].reset_index(drop=True)
+    train_ratings = ratings_model.iloc[train_indices].reset_index(drop=True)
 
-    validation_ratings = ratings_model.iloc[
-        validation_indices
-    ].reset_index(drop=True)
+    validation_ratings = ratings_model.iloc[validation_indices].reset_index(drop=True)
 
-    test_ratings = ratings_model.iloc[
-        test_indices
-    ].reset_index(drop=True)
+    test_ratings = ratings_model.iloc[test_indices].reset_index(drop=True)
 
     validation_relevant = validation_ratings.loc[
         validation_ratings["rating"] >= 4
     ].copy()
 
-    test_relevant = test_ratings.loc[
-        test_ratings["rating"] >= 4
-    ].copy()
+    test_relevant = test_ratings.loc[test_ratings["rating"] >= 4].copy()
 
     return {
         "books": books_model,

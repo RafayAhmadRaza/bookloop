@@ -1,4 +1,3 @@
-
 import json
 from pathlib import Path
 
@@ -21,9 +20,7 @@ def export_serving_artifacts(
     serving_dir = Path(serving_dir)
 
     if serving_dir.exists() and any(serving_dir.iterdir()):
-        raise FileExistsError(
-            f"Serving directory is not empty: {serving_dir}"
-        )
+        raise FileExistsError(f"Serving directory is not empty: {serving_dir}")
 
     candidate_manifest = verify_artifact_manifest(candidate_dir)
 
@@ -54,14 +51,8 @@ def export_serving_artifacts(
     if not 0 <= feedback_weight < 1:
         raise ValueError("Candidate contains an invalid feedback weight.")
 
-    user_ids = (
-        pd.read_csv(candidate_dir / "user_ids.csv")["user_id"]
-        .astype(str)
-    )
-    book_ids = (
-        pd.read_csv(candidate_dir / "book_ids.csv")["book_id"]
-        .astype(str)
-    )
+    user_ids = pd.read_csv(candidate_dir / "user_ids.csv")["user_id"].astype(str)
+    book_ids = pd.read_csv(candidate_dir / "book_ids.csv")["book_id"].astype(str)
 
     if user_ids.duplicated().any():
         raise ValueError("Candidate contains duplicate user IDs.")
@@ -69,14 +60,8 @@ def export_serving_artifacts(
     if book_ids.duplicated().any():
         raise ValueError("Candidate contains duplicate book IDs.")
 
-    user_to_idx = {
-        user_id: index
-        for index, user_id in enumerate(user_ids)
-    }
-    book_to_idx = {
-        book_id: index
-        for index, book_id in enumerate(book_ids)
-    }
+    user_to_idx = {user_id: index for index, user_id in enumerate(user_ids)}
+    book_to_idx = {book_id: index for index, book_id in enumerate(book_ids)}
 
     user_item = load_npz(candidate_dir / "user_item_train.npz")
     item_similarity = load_npz(candidate_dir / "item_similarity.npz")
@@ -136,9 +121,7 @@ def export_serving_artifacts(
     serving_manifest = verify_artifact_manifest(serving_dir)
 
     if not serving_manifest["valid"]:
-        raise ValueError(
-            f"Serving manifest verification failed: {serving_manifest}"
-        )
+        raise ValueError(f"Serving manifest verification failed: {serving_manifest}")
 
     return {
         "serving_dir": serving_dir,

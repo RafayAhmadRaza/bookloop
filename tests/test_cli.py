@@ -1,4 +1,3 @@
-
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -36,22 +35,23 @@ def test_cli_status(production_environment, capsys):
     env = production_environment
 
     (env["legacy"] / "model_config.json").write_text(
-        json.dumps({
-            "cf_weight": 0.2,
-            "content_weight": 0.8,
-            "feedback_weight": 0.0,
-        })
+        json.dumps(
+            {
+                "cf_weight": 0.2,
+                "content_weight": 0.8,
+                "feedback_weight": 0.0,
+            }
+        )
     )
 
     with patch(
         "bookloop.cli.verify_artifact_manifest",
         return_value={"valid": True},
+    ), patch(
+        "sys.argv",
+        ["bookloop", "model", "status"],
     ):
-        with patch(
-            "sys.argv",
-            ["bookloop", "model", "status"],
-        ):
-            assert main() == 0
+        assert main() == 0
 
     output = capsys.readouterr().out
 
@@ -67,12 +67,11 @@ def test_cli_versions(production_environment, capsys):
     with patch(
         "bookloop.cli.verify_artifact_manifest",
         return_value={"valid": True},
+    ), patch(
+        "sys.argv",
+        ["bookloop", "model", "versions"],
     ):
-        with patch(
-            "sys.argv",
-            ["bookloop", "model", "versions"],
-        ):
-            assert main() == 0
+        assert main() == 0
 
     output = capsys.readouterr().out
 
@@ -87,22 +86,20 @@ def test_cli_promote_success(production_environment):
     with patch(
         "bookloop.cli.promote_candidate",
         return_value=env["versions"] / "v-new",
-    ) as promote:
-        with patch("builtins.input", return_value="y"):
-            with patch(
-                "sys.argv",
-                [
-                    "bookloop",
-                    "model",
-                    "promote",
-                    str(candidate),
-                    "--cf-weight",
-                    "0.2",
-                    "--content-weight",
-                    "0.8",
-                ],
-            ):
-                assert main() == 0
+    ) as promote, patch("builtins.input", return_value="y"), patch(
+        "sys.argv",
+        [
+            "bookloop",
+            "model",
+            "promote",
+            str(candidate),
+            "--cf-weight",
+            "0.2",
+            "--content-weight",
+            "0.8",
+        ],
+    ):
+        assert main() == 0
 
     promote.assert_called_once()
 
@@ -110,9 +107,7 @@ def test_cli_promote_success(production_environment):
 def test_cli_promote_cancelled(production_environment):
     env = production_environment
 
-    with patch(
-        "bookloop.cli.promote_candidate"
-    ) as promote:
+    with patch("bookloop.cli.promote_candidate") as promote:
         with patch("builtins.input", return_value="n"):
             with patch(
                 "sys.argv",
@@ -157,22 +152,20 @@ def test_cli_promote_failure(production_environment):
     with patch(
         "bookloop.cli.promote_candidate",
         side_effect=ValueError("invalid candidate"),
+    ), patch("builtins.input", return_value="y"), patch(
+        "sys.argv",
+        [
+            "bookloop",
+            "model",
+            "promote",
+            str(env["legacy"]),
+            "--cf-weight",
+            "0.2",
+            "--content-weight",
+            "0.8",
+        ],
     ):
-        with patch("builtins.input", return_value="y"):
-            with patch(
-                "sys.argv",
-                [
-                    "bookloop",
-                    "model",
-                    "promote",
-                    str(env["legacy"]),
-                    "--cf-weight",
-                    "0.2",
-                    "--content-weight",
-                    "0.8",
-                ],
-            ):
-                assert main() == 1
+        assert main() == 1
 
 
 def test_cli_rollback_success(production_environment):
@@ -181,21 +174,17 @@ def test_cli_rollback_success(production_environment):
     with patch(
         "bookloop.cli.rollback_production",
         return_value=env["legacy"],
-    ) as rollback:
-        with patch("builtins.input", return_value="y"):
-            with patch(
-                "sys.argv",
-                ["bookloop", "model", "rollback", "legacy"],
-            ):
-                assert main() == 0
+    ) as rollback, patch("builtins.input", return_value="y"), patch(
+        "sys.argv",
+        ["bookloop", "model", "rollback", "legacy"],
+    ):
+        assert main() == 0
 
     rollback.assert_called_once()
 
 
 def test_cli_rollback_cancelled(production_environment):
-    with patch(
-        "bookloop.cli.rollback_production"
-    ) as rollback:
+    with patch("bookloop.cli.rollback_production") as rollback:
         with patch("builtins.input", return_value="n"):
             with patch(
                 "sys.argv",
@@ -210,13 +199,11 @@ def test_cli_rollback_failure(production_environment):
     with patch(
         "bookloop.cli.rollback_production",
         side_effect=ValueError("invalid version"),
+    ), patch("builtins.input", return_value="y"), patch(
+        "sys.argv",
+        ["bookloop", "model", "rollback", "legacy"],
     ):
-        with patch("builtins.input", return_value="y"):
-            with patch(
-                "sys.argv",
-                ["bookloop", "model", "rollback", "legacy"],
-            ):
-                assert main() == 1
+        assert main() == 1
 
 
 def test_cli_promote_yes_skips_confirmation(production_environment):
@@ -225,26 +212,24 @@ def test_cli_promote_yes_skips_confirmation(production_environment):
     with patch(
         "bookloop.cli.promote_candidate",
         return_value=env["versions"] / "v-new",
-    ) as promote:
-        with patch(
-            "builtins.input",
-            side_effect=AssertionError("Unexpected confirmation"),
-        ):
-            with patch(
-                "sys.argv",
-                [
-                    "bookloop",
-                    "model",
-                    "promote",
-                    str(env["legacy"]),
-                    "--cf-weight",
-                    "0.2",
-                    "--content-weight",
-                    "0.8",
-                    "--yes",
-                ],
-            ):
-                assert main() == 0
+    ) as promote, patch(
+        "builtins.input",
+        side_effect=AssertionError("Unexpected confirmation"),
+    ), patch(
+        "sys.argv",
+        [
+            "bookloop",
+            "model",
+            "promote",
+            str(env["legacy"]),
+            "--cf-weight",
+            "0.2",
+            "--content-weight",
+            "0.8",
+            "--yes",
+        ],
+    ):
+        assert main() == 0
 
     promote.assert_called_once()
 
@@ -255,16 +240,10 @@ def test_cli_monitoring_report_success(capsys, tmp_path, monkeypatch):
 
     monkeypatch.chdir(tmp_path)
 
-    monitoring_store = MonitoringStore(
-        Path("artifacts/monitoring/monitoring.sqlite3")
-    )
-    feedback_store = FeedbackStore(
-        Path("artifacts/feedback/feedback.sqlite3")
-    )
+    monitoring_store = MonitoringStore(Path("artifacts/monitoring/monitoring.sqlite3"))
+    feedback_store = FeedbackStore(Path("artifacts/feedback/feedback.sqlite3"))
 
-    monitoring_store.record_request(
-        "GET", "/health", 200, 12.5
-    )
+    monitoring_store.record_request("GET", "/health", 200, 12.5)
 
     with patch(
         "sys.argv",
@@ -273,9 +252,7 @@ def test_cli_monitoring_report_success(capsys, tmp_path, monkeypatch):
         assert main() == 0
 
     output = capsys.readouterr().out
-    report = json.loads(
-        output.split("=== BOOKLOOP MONITORING REPORT ===\n", 1)[1]
-    )
+    report = json.loads(output.split("=== BOOKLOOP MONITORING REPORT ===\n", 1)[1])
 
     assert report["requests"]["total_requests"] == 1
     assert report["feedback"]["total_feedback"] == 0

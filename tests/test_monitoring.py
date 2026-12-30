@@ -1,6 +1,5 @@
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-
 
 import pytest
 
@@ -31,9 +30,7 @@ def test_record_request(monitoring_store):
 
 
 def test_record_multiple_requests(monitoring_store):
-    monitoring_store.record_request(
-        "GET", "/health", 200, 5.0
-    )
+    monitoring_store.record_request("GET", "/health", 200, 5.0)
     monitoring_store.record_request(
         "POST", "/recommendations/storygraph/upload", 413, 12.0
     )
@@ -49,9 +46,7 @@ def test_request_events_persist_after_reopening(tmp_path):
     db_path = tmp_path / "monitoring.sqlite3"
 
     first_store = MonitoringStore(db_path)
-    first_store.record_request(
-        "GET", "/health", 200, 5.0
-    )
+    first_store.record_request("GET", "/health", 200, 5.0)
 
     second_store = MonitoringStore(db_path)
 
@@ -85,6 +80,7 @@ def test_invalid_request_metrics_are_rejected(
             duration_ms,
         )
 
+
 def test_empty_request_summary(monitoring_store):
     summary = monitoring_store.get_request_summary()
 
@@ -99,7 +95,7 @@ def test_request_summary(monitoring_store):
     monitoring_store.record_request("GET", "/health", 404, 30.0)
     monitoring_store.record_request("POST", "/feedback", 500, 40.0)
 
-    today = datetime.now(timezone.utc).date().isoformat()
+    today = datetime.now(UTC).date().isoformat()
 
     summary = monitoring_store.get_request_summary()
 
@@ -109,7 +105,6 @@ def test_request_summary(monitoring_store):
     assert summary["server_errors"] == 1
     assert summary["error_rate"] == 0.5
     assert summary["by_day"] == {today: 4}
-
 
     assert summary["latency_ms"] == {
         "average": 25.0,
@@ -140,12 +135,8 @@ def test_monitoring_report_combines_request_and_feedback_summaries(
     from bookloop.data.feedback import FeedbackStore
     from bookloop.data.monitoring import MonitoringStore
 
-    monitoring_store = MonitoringStore(
-        tmp_path / "monitoring.sqlite3"
-    )
-    feedback_store = FeedbackStore(
-        tmp_path / "feedback.sqlite3"
-    )
+    monitoring_store = MonitoringStore(tmp_path / "monitoring.sqlite3")
+    feedback_store = FeedbackStore(tmp_path / "feedback.sqlite3")
 
     monitoring_store.record_request(
         method="GET",
@@ -160,6 +151,7 @@ def test_monitoring_report_combines_request_and_feedback_summaries(
     assert report["requests"]["successful_requests"] == 1
     assert report["feedback"]["total_feedback"] == 0
     assert report["feedback"]["by_day"] == {}
+
 
 def test_monitoring_report(monitoring_store, tmp_path):
     from bookloop.data.feedback import FeedbackStore
@@ -191,7 +183,7 @@ def test_monitoring_report_includes_feedback(
     )
 
     feedback_store.add_feedback(
-        recommendation_id=batch['recommendation_id'],
+        recommendation_id=batch["recommendation_id"],
         book_id="book-1",
         feedback_type="like",
         rating=5,
@@ -204,6 +196,7 @@ def test_monitoring_report_includes_feedback(
     assert report["feedback"]["total_feedback"] == 1
     assert report["feedback"]["by_type"] == {"like": 1}
     assert report["requests"]["total_requests"] == 0
+
 
 def test_detect_behavior_changes_finds_significant_changes(
     monitoring_store,
@@ -239,9 +232,7 @@ def test_detect_behavior_changes_finds_significant_changes(
         },
     }
 
-    feedback_store = SimpleNamespace(
-        get_feedback_summary=lambda: feedback_summary
-    )
+    feedback_store = SimpleNamespace(get_feedback_summary=lambda: feedback_summary)
 
     monkeypatch.setattr(
         monitoring_store,
@@ -254,9 +245,7 @@ def test_detect_behavior_changes_finds_significant_changes(
         reference_date=reference_date,
     )
 
-    detected_metrics = {
-        change["metric"] for change in report["changes"]
-    }
+    detected_metrics = {change["metric"] for change in report["changes"]}
 
     assert report["changes_detected"] == len(report["changes"])
     assert {
@@ -303,9 +292,7 @@ def test_detect_behavior_changes_ignores_insufficient_data(
         },
     }
 
-    feedback_store = SimpleNamespace(
-        get_feedback_summary=lambda: feedback_summary
-    )
+    feedback_store = SimpleNamespace(get_feedback_summary=lambda: feedback_summary)
 
     monkeypatch.setattr(
         monitoring_store,

@@ -39,21 +39,23 @@ def author_concentration(recommendations: pd.DataFrame) -> float:
         contribution = 1.0 / len(authors)
 
         for author in authors:
-            author_counts[author] = (
-                author_counts.get(author, 0.0) + contribution
-            )
+            author_counts[author] = author_counts.get(author, 0.0) + contribution
 
     total = sum(author_counts.values())
 
     if total == 0:
         return 0.0
 
-    shares = np.array(
-        list(author_counts.values()),
-        dtype=np.float64,
-    ) / total
+    shares = (
+        np.array(
+            list(author_counts.values()),
+            dtype=np.float64,
+        )
+        / total
+    )
 
-    return float(np.sum(shares ** 2))
+    return float(np.sum(shares**2))
+
 
 def intra_list_similarity(
     recommendations: pd.DataFrame,
@@ -64,10 +66,7 @@ def intra_list_similarity(
     if len(recommendations) < 2:
         return 0.0
 
-    book_to_index = {
-        str(book_id): index
-        for index, book_id in enumerate(book_ids)
-    }
+    book_to_index = {str(book_id): index for index, book_id in enumerate(book_ids)}
 
     recommended_ids = recommendations["book_id"].astype(str).tolist()
 
@@ -79,9 +78,7 @@ def intra_list_similarity(
     vectors = item_tfidf[indices]
 
     similarities = (vectors @ vectors.T).toarray()
-    upper_triangle = similarities[
-        np.triu_indices(len(indices), k=1)
-    ]
+    upper_triangle = similarities[np.triu_indices(len(indices), k=1)]
 
     return float(np.mean(upper_triangle))
 
@@ -102,9 +99,7 @@ def popularity_novelty(
     popularity = catalogue.set_index("book_id")["ratings_count"]
     recommended_ids = recommendations["book_id"].astype(str)
 
-    counts = popularity.reindex(recommended_ids).fillna(0).to_numpy(
-        dtype=np.float64
-    )
+    counts = popularity.reindex(recommended_ids).fillna(0).to_numpy(dtype=np.float64)
 
     probabilities = np.maximum(
         counts / total_ratings,

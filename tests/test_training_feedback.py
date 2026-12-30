@@ -1,12 +1,12 @@
 import pandas as pd
-
-from bookloop.training.feedback import prepare_feedback_dataset
-from bookloop.data.feedback import FeedbackStore
-from bookloop.training.feedback import load_feedback_dataset
-from bookloop.training.feedback import validate_feedback_dataset
 import pytest
 
-
+from bookloop.data.feedback import FeedbackStore
+from bookloop.training.feedback import (
+    load_feedback_dataset,
+    prepare_feedback_dataset,
+    validate_feedback_dataset,
+)
 
 
 def test_prepare_feedback_dataset_maps_preferences():
@@ -105,19 +105,20 @@ def test_load_feedback_dataset_from_empty_store(tmp_path):
     assert "preference" in result.columns
 
 
-
 def valid_feedback_frame():
-    return pd.DataFrame([
-        {
-            "book_id": "123",
-            "feedback_type": "like",
-            "rating": 5,
-            "preference": 1,
-            "source": "hybrid",
-            "model_version": "hybrid-v1",
-            "created_at": "2026-12-28T10:00:00+00:00",
-        }
-    ])
+    return pd.DataFrame(
+        [
+            {
+                "book_id": "123",
+                "feedback_type": "like",
+                "rating": 5,
+                "preference": 1,
+                "source": "hybrid",
+                "model_version": "hybrid-v1",
+                "created_at": "2026-12-28T10:00:00+00:00",
+            }
+        ]
+    )
 
 
 def test_validate_feedback_dataset_accepts_valid_data():
@@ -180,9 +181,6 @@ def test_validate_feedback_dataset_preserves_duplicate_events():
 
     assert len(result) == 2
     assert result["book_id"].tolist() == ["123", "123"]
-
-
-
 
 
 from bookloop.training.feedback import (

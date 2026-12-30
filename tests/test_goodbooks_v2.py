@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 import pytest
-from scipy.sparse import save_npz, csr_matrix
+from scipy.sparse import csr_matrix, save_npz
 
 from bookloop.recommenders.goodbooks_v2 import GoodbooksV2Recommender
 
@@ -28,9 +28,9 @@ def artifact_dir(tmp_path):
 
     save_npz(artifact_dir / "item_tfidf.npz", matrix)
 
-    pd.DataFrame(
-        {"book_id": [101, 102, 103]}
-    ).to_csv(artifact_dir / "book_ids.csv", index=False)
+    pd.DataFrame({"book_id": [101, 102, 103]}).to_csv(
+        artifact_dir / "book_ids.csv", index=False
+    )
 
     pd.DataFrame(
         {
@@ -90,9 +90,7 @@ def test_recommends_books_matching_preferences(artifact_dir):
         "Book C",
     ]
 
-    assert recommendations["score"].iloc[0] >= (
-        recommendations["score"].iloc[1]
-    )
+    assert recommendations["score"].iloc[0] >= (recommendations["score"].iloc[1])
 
 
 def test_missing_artifact_is_rejected(artifact_dir):
@@ -117,6 +115,7 @@ def test_incorrect_matrix_shape_is_rejected(artifact_dir):
     ):
         GoodbooksV2Recommender(artifact_dir)
 
+
 def test_duplicate_book_ids_are_rejected(artifact_dir):
     pd.DataFrame(
         {
@@ -132,6 +131,8 @@ def test_duplicate_book_ids_are_rejected(artifact_dir):
         match="Book metadata contains duplicate book IDs",
     ):
         GoodbooksV2Recommender(artifact_dir)
+
+
 def test_missing_metadata_book_is_rejected(artifact_dir):
     pd.DataFrame(
         {
@@ -212,9 +213,7 @@ def test_invalid_top_n_is_rejected(artifact_dir):
 def test_no_matching_books_is_rejected(artifact_dir):
     recommender = GoodbooksV2Recommender(artifact_dir)
 
-    recommender.item_tfidf = csr_matrix(
-        np.zeros((3, 2), dtype=np.float32)
-    )
+    recommender.item_tfidf = csr_matrix(np.zeros((3, 2), dtype=np.float32))
 
     with pytest.raises(
         ValueError,

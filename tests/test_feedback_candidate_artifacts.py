@@ -1,4 +1,3 @@
-
 import json
 
 import numpy as np
@@ -68,15 +67,11 @@ def test_save_feedback_classifier_candidate(tmp_path, candidate_data):
     assert all(result["checks"].values())
 
     assert (candidate_dir / "feedback_classifier.joblib").is_file()
-    assert (
-        candidate_dir / "catalogue_preference_scores.csv"
-    ).is_file()
+    assert (candidate_dir / "catalogue_preference_scores.csv").is_file()
     assert (candidate_dir / "aggregated_feedback.csv").is_file()
     assert (candidate_dir / "metadata.json").is_file()
 
-    metadata = json.loads(
-        (candidate_dir / "metadata.json").read_text()
-    )
+    metadata = json.loads((candidate_dir / "metadata.json").read_text())
 
     assert metadata["model_type"] == "logistic_regression"
     assert metadata["training_books"] == 3

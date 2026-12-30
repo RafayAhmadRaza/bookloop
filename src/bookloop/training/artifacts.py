@@ -1,4 +1,3 @@
-
 import json
 from pathlib import Path
 
@@ -60,10 +59,12 @@ def save_candidate_artifacts(
         index=False,
     )
 
-    pd.DataFrame({
-        "feature_index": np.arange(len(feature_names)),
-        "feature_name": feature_names,
-    }).to_csv(
+    pd.DataFrame(
+        {
+            "feature_index": np.arange(len(feature_names)),
+            "feature_name": feature_names,
+        }
+    ).to_csv(
         candidate_dir / "content_features.csv",
         index=False,
     )
@@ -80,12 +81,8 @@ def save_candidate_artifacts(
 
     # Persist evaluation results.
     metrics.to_csv(candidate_dir / "validation_metrics.csv")
-    weight_metrics.to_csv(
-        candidate_dir / "hybrid_weight_tuning_validation.csv"
-    )
-    final_test_metrics.to_csv(
-        candidate_dir / "selected_hybrid_test_metrics.csv"
-    )
+    weight_metrics.to_csv(candidate_dir / "hybrid_weight_tuning_validation.csv")
+    final_test_metrics.to_csv(candidate_dir / "selected_hybrid_test_metrics.csv")
 
     # Persist training configuration and experiment provenance.
     config = {
@@ -100,44 +97,35 @@ def save_candidate_artifacts(
         "top_k": top_k,
         "hybrid_cf_weight": hybrid_cf_weight,
         "hybrid_content_weight": hybrid_content_weight,
-        "hybrid_weight_selection": (
-            "validation NDCG@10, Recall@10 tie-breaker"
-        ),
+        "hybrid_weight_selection": ("validation NDCG@10, Recall@10 tie-breaker"),
         "validation_cf_weight": (
-            float(best_cf_weight)
-            if best_cf_weight is not None else None
+            float(best_cf_weight) if best_cf_weight is not None else None
         ),
         "validation_content_weight": (
-            float(best_content_weight)
-            if best_content_weight is not None else None
+            float(best_content_weight) if best_content_weight is not None else None
         ),
         "feedback_weight_selection": "validation NDCG@10, Recall@10 tie-breaker",
         "validation_feedback_weight": (
-            float(best_feedback_weight)
-            if best_feedback_weight is not None else None
+            float(best_feedback_weight) if best_feedback_weight is not None else None
         ),
-        "n_users": int(len(user_ids)),
-        "n_books": int(len(book_ids)),
-        "n_ratings": int(len(ratings_model)),
-        "n_train_ratings": int(len(train_ratings)),
-        "n_validation_ratings": int(len(validation_ratings)),
-        "n_test_ratings": int(len(test_ratings)),
-        "n_content_features": int(len(feature_names)),
+        "n_users": len(user_ids),
+        "n_books": len(book_ids),
+        "n_ratings": len(ratings_model),
+        "n_train_ratings": len(train_ratings),
+        "n_validation_ratings": len(validation_ratings),
+        "n_test_ratings": len(test_ratings),
+        "n_content_features": len(feature_names),
         "item_similarity_nnz": int(item_similarity.nnz),
         "item_tfidf_nnz": int(item_tfidf.nnz),
     }
 
-    (candidate_dir / "training_config.json").write_text(
-        json.dumps(config, indent=2)
-    )
+    (candidate_dir / "training_config.json").write_text(json.dumps(config, indent=2))
 
     (candidate_dir / "validation_metrics.json").write_text(
         metrics.to_json(orient="index", indent=2)
     )
 
-    (
-        candidate_dir / "hybrid_weight_tuning_validation.json"
-    ).write_text(
+    (candidate_dir / "hybrid_weight_tuning_validation.json").write_text(
         weight_metrics.to_json(orient="index", indent=2)
     )
 
@@ -147,9 +135,7 @@ def save_candidate_artifacts(
             candidate_dir / "feedback_weight_tuning_validation.csv"
         )
 
-        (
-            candidate_dir / "feedback_weight_tuning_validation.json"
-        ).write_text(
+        (candidate_dir / "feedback_weight_tuning_validation.json").write_text(
             feedback_weight_metrics.to_json(
                 orient="index",
                 indent=2,
@@ -171,9 +157,7 @@ def save_candidate_artifacts(
             ratings_model.duplicated(["user_id", "book_id"]).sum() == 0
         ),
         "all_rating_books_align_to_metadata": (
-            set(ratings_model.book_id).issubset(
-                set(books_model.book_id)
-            )
+            set(ratings_model.book_id).issubset(set(books_model.book_id))
         ),
         "all_tag_goodreads_ids_align_to_metadata": (
             set(book_tags_model.goodreads_book_id).issubset(
@@ -181,13 +165,9 @@ def save_candidate_artifacts(
             )
         ),
         "all_tag_ids_align_to_dictionary": (
-            set(book_tags_model.tag_id).issubset(
-                set(tags_model.tag_id)
-            )
+            set(book_tags_model.tag_id).issubset(set(tags_model.tag_id))
         ),
-        "tfidf_rows_match_book_order": (
-            item_tfidf.shape[0] == len(book_ids)
-        ),
+        "tfidf_rows_match_book_order": (item_tfidf.shape[0] == len(book_ids)),
         "item_similarity_rows_match_book_order": (
             item_similarity.shape[0] == len(book_ids)
         ),
@@ -207,9 +187,7 @@ def save_candidate_artifacts(
     print("\nFinal integrity checks:")
     print(checks_frame.to_string())
 
-    assert all(final_checks.values()), (
-        "One or more final integrity checks failed."
-    )
+    assert all(final_checks.values()), "One or more final integrity checks failed."
 
     print("\nCandidate training run completed.")
     print(

@@ -32,6 +32,7 @@ dev = [
     "jupyter>=1.1.1",
     "lab>=8.11",
     "pytest>=9.2.0",
+    "ruff>=0.17.8",
 ]
 
 [project.scripts]

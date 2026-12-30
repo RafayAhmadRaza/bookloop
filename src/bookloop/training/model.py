@@ -1,4 +1,3 @@
-
 import time
 
 import numpy as np
@@ -38,11 +37,7 @@ def build_item_similarity(
         for local_row in range(stop - start):
             global_row = start + local_row
 
-            row_start, row_end = (
-                similarity_block.indptr[
-                    local_row:local_row + 2
-                ]
-            )
+            row_start, row_end = similarity_block.indptr[local_row : local_row + 2]
 
             cols = similarity_block.indices[row_start:row_end]
             vals = similarity_block.data[row_start:row_end]
@@ -66,9 +61,7 @@ def build_item_similarity(
 
             sim_rows.extend([global_row] * len(cols))
             sim_cols.extend(cols.tolist())
-            sim_values.extend(
-                vals.astype(np.float32).tolist()
-            )
+            sim_values.extend(vals.astype(np.float32).tolist())
 
         if start == 0 or stop == n_items or stop % 1024 == 0:
             print(f"Processed items {stop:,}/{n_items:,}")

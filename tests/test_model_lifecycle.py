@@ -1,22 +1,20 @@
-
-import pytest
-
 import json
 from pathlib import Path
 from unittest.mock import patch
 
 import pandas as pd
+import pytest
 from scipy.sparse import csr_matrix, save_npz
 
-from bookloop.training.model_lifecycle import promote_candidate
-from bookloop.training.manifest import create_artifact_manifest
-
+from bookloop.training.manifest import (
+    create_artifact_manifest,
+    verify_artifact_manifest,
+)
 from bookloop.training.model_lifecycle import (
     initialize_production_versions,
+    promote_candidate,
+    rollback_production,
 )
-from bookloop.training.manifest import verify_artifact_manifest
-from bookloop.training.model_lifecycle import rollback_production
-from unittest.mock import patch
 
 
 @pytest.fixture
@@ -40,9 +38,7 @@ def test_initialization_preserves_and_links_legacy_model(production_dir):
     assert active.is_symlink()
     assert active.resolve() == legacy.resolve()
 
-    assert (legacy / "model.json").read_text() == (
-        '{"model": "production"}'
-    )
+    assert (legacy / "model.json").read_text() == ('{"model": "production"}')
     assert (legacy / "metrics.csv").is_file()
 
     verification = verify_artifact_manifest(legacy)
@@ -91,28 +87,22 @@ def test_initialization_can_be_retried_after_success(production_dir):
         initialize_production_versions(production_dir)
 
 
-
-
-
 def test_failed_symlink_switch_restores_original(production_dir):
     active = production_dir / "hybrid"
 
     with patch(
         "bookloop.training.model_lifecycle.os.replace",
         side_effect=OSError("simulated symlink switch failure"),
+    ), pytest.raises(
+        OSError,
+        match="simulated symlink switch failure",
     ):
-        with pytest.raises(
-            OSError,
-            match="simulated symlink switch failure",
-        ):
-            initialize_production_versions(production_dir)
+        initialize_production_versions(production_dir)
 
     assert active.is_dir()
     assert not active.is_symlink()
 
-    assert (active / "model.json").read_text() == (
-        '{"model": "production"}'
-    )
+    assert (active / "model.json").read_text() == ('{"model": "production"}')
 
     assert not (production_dir / "hybrid.pre-migration-backup").exists()
     assert not list(production_dir.glob(".hybrid-link-*"))
@@ -130,6 +120,7 @@ def test_initialization_preserves_original_backup(production_dir):
     assert (backup / "model.json").read_text() == original_model
     assert (production_dir / "hybrid").is_symlink()
 
+
 @pytest.fixture
 def promotion_environment(tmp_path):
     production = tmp_path / "production"
@@ -138,12 +129,8 @@ def promotion_environment(tmp_path):
     legacy = versions / "legacy"
     legacy.mkdir(parents=True)
 
-    (legacy / "user_to_idx.json").write_text(
-        json.dumps({"1": 0})
-    )
-    (legacy / "book_to_idx.json").write_text(
-        json.dumps({"10": 0, "20": 1})
-    )
+    (legacy / "user_to_idx.json").write_text(json.dumps({"1": 0}))
+    (legacy / "book_to_idx.json").write_text(json.dumps({"10": 0, "20": 1}))
 
     save_npz(
         legacy / "user_item_matrix.npz",
@@ -151,30 +138,35 @@ def promotion_environment(tmp_path):
     )
     save_npz(
         legacy / "item_similarity.npz",
-        csr_matrix([
-            [1.0, 0.0],
-            [0.0, 1.0],
-        ]),
+        csr_matrix(
+            [
+                [1.0, 0.0],
+                [0.0, 1.0],
+            ]
+        ),
     )
     save_npz(
         legacy / "book_tfidf_matrix.npz",
-        csr_matrix([
-            [1.0, 0.0],
-            [0.0, 1.0],
-        ]),
+        csr_matrix(
+            [
+                [1.0, 0.0],
+                [0.0, 1.0],
+            ]
+        ),
     )
     save_npz(
         legacy / "content_profiles.npz",
         csr_matrix([[1.0, 0.0]]),
     )
 
-    pd.DataFrame({
-        "id": ["10", "20"],
-        "title": ["Book A", "Book B"],
-    }).to_csv(legacy / "books_metadata.csv", index=False)
+    pd.DataFrame(
+        {
+            "id": ["10", "20"],
+            "title": ["Book A", "Book B"],
+        }
+    ).to_csv(legacy / "books_metadata.csv", index=False)
 
     create_artifact_manifest(legacy)
-
 
     active = production / "hybrid"
     active.symlink_to(
@@ -185,22 +177,22 @@ def promotion_environment(tmp_path):
     serving = tmp_path / "serving"
     serving.mkdir()
 
-    (serving / "user_to_idx.json").write_text(
-        json.dumps({"1": 0})
-    )
-    (serving / "book_to_idx.json").write_text(
-        json.dumps({"10": 0, "20": 1})
-    )
+    (serving / "user_to_idx.json").write_text(json.dumps({"1": 0}))
+    (serving / "book_to_idx.json").write_text(json.dumps({"10": 0, "20": 1}))
 
     user_item = csr_matrix([[1.0, 0.0]])
-    item_similarity = csr_matrix([
-        [1.0, 0.0],
-        [0.0, 1.0],
-    ])
-    book_tfidf = csr_matrix([
-        [1.0, 0.0],
-        [0.0, 1.0],
-    ])
+    item_similarity = csr_matrix(
+        [
+            [1.0, 0.0],
+            [0.0, 1.0],
+        ]
+    )
+    book_tfidf = csr_matrix(
+        [
+            [1.0, 0.0],
+            [0.0, 1.0],
+        ]
+    )
     content_profiles = user_item @ book_tfidf
 
     save_npz(serving / "user_item_matrix.npz", user_item)
@@ -208,10 +200,12 @@ def promotion_environment(tmp_path):
     save_npz(serving / "book_tfidf_matrix.npz", book_tfidf)
     save_npz(serving / "content_profiles.npz", content_profiles)
 
-    pd.DataFrame({
-        "id": ["10", "20"],
-        "title": ["Book A", "Book B"],
-    }).to_csv(serving / "books_metadata.csv", index=False)
+    pd.DataFrame(
+        {
+            "id": ["10", "20"],
+            "title": ["Book A", "Book B"],
+        }
+    ).to_csv(serving / "books_metadata.csv", index=False)
 
     create_artifact_manifest(serving)
 
@@ -253,9 +247,7 @@ def test_promote_candidate_rejects_invalid_manifest(
 ):
     env = promotion_environment
 
-    (env["serving"] / "books_metadata.csv").write_text(
-        "id,title\n10,Modified\n"
-    )
+    (env["serving"] / "books_metadata.csv").write_text("id,title\n10,Modified\n")
 
     with pytest.raises(ValueError, match="verification failed"):
         promote_candidate(
@@ -310,17 +302,16 @@ def test_failed_promotion_preserves_active_version(
     with patch(
         "bookloop.training.model_lifecycle.os.replace",
         side_effect=OSError("simulated symlink switch failure"),
+    ), pytest.raises(
+        OSError,
+        match="simulated symlink switch failure",
     ):
-        with pytest.raises(
-            OSError,
-            match="simulated symlink switch failure",
-        ):
-            promote_candidate(
-                serving_dir=env["serving"],
-                cf_weight=0.2,
-                content_weight=0.8,
-                production_dir=env["production"],
-            )
+        promote_candidate(
+            serving_dir=env["serving"],
+            cf_weight=0.2,
+            content_weight=0.8,
+            production_dir=env["production"],
+        )
 
     # The previous production version remains active.
     assert env["active"].is_symlink()
@@ -328,9 +319,7 @@ def test_failed_promotion_preserves_active_version(
 
     # No temporary symlink or staging directory remains.
     assert not list(env["production"].glob(".hybrid-link-*"))
-    assert not list(
-        (env["production"] / "versions").glob(".*-staging")
-    )
+    assert not list((env["production"] / "versions").glob(".*-staging"))
 
     # The validated new version is preserved, even though
     # activation failed. It can be inspected or retried later.
@@ -341,7 +330,6 @@ def test_failed_promotion_preserves_active_version(
     ]
     assert len(new_versions) == 1
     assert verify_artifact_manifest(new_versions[0])["valid"]
-
 
 
 def test_rollback_restores_previous_version(promotion_environment):
@@ -395,9 +383,7 @@ def test_rollback_rejects_invalid_version_name(
 def test_rollback_rejects_invalid_manifest(promotion_environment):
     env = promotion_environment
 
-    (env["legacy"] / "model.json").write_text(
-        '{"model": "corrupted"}'
-    )
+    (env["legacy"] / "model.json").write_text('{"model": "corrupted"}')
 
     with pytest.raises(ValueError, match="verification failed"):
         rollback_production(
@@ -424,15 +410,14 @@ def test_rollback_preserves_active_version_on_switch_failure(
     with patch(
         "bookloop.training.model_lifecycle.os.replace",
         side_effect=OSError("simulated symlink switch failure"),
+    ), pytest.raises(
+        OSError,
+        match="simulated symlink switch failure",
     ):
-        with pytest.raises(
-            OSError,
-            match="simulated symlink switch failure",
-        ):
-            rollback_production(
-                target_version="legacy",
-                production_dir=env["production"],
-            )
+        rollback_production(
+            target_version="legacy",
+            production_dir=env["production"],
+        )
 
     assert env["active"].is_symlink()
     assert env["active"].resolve() == original_target

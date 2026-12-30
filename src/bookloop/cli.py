@@ -1,4 +1,3 @@
-
 import argparse
 import json
 from pathlib import Path
@@ -8,7 +7,6 @@ from bookloop.training.model_lifecycle import (
     promote_candidate,
     rollback_production,
 )
-
 
 DEFAULT_PRODUCTION_DIR = Path("artifacts/production")
 
@@ -77,6 +75,7 @@ def get_model_parser(subparsers):
 
     return model_parser
 
+
 def get_monitoring_parser(subparsers):
     monitoring_parser = subparsers.add_parser(
         "monitoring",
@@ -94,6 +93,7 @@ def get_monitoring_parser(subparsers):
     )
 
     return monitoring_parser
+
 
 def show_status(production_dir):
     active = production_dir / "hybrid"
@@ -145,10 +145,7 @@ def show_versions(production_dir):
         if version.is_symlink() or not version.is_dir():
             continue
 
-        is_active = (
-            active_target is not None
-            and version.resolve() == active_target
-        )
+        is_active = active_target is not None and version.resolve() == active_target
 
         try:
             verification = verify_artifact_manifest(version)
@@ -157,10 +154,7 @@ def show_versions(production_dir):
             valid = False
 
         marker = " [ACTIVE]" if is_active else ""
-        print(
-            f"{version.name}{marker} | "
-            f"manifest_valid={valid}"
-        )
+        print(f"{version.name}{marker} | manifest_valid={valid}")
 
     return 0
 
@@ -179,9 +173,7 @@ def promote_model(args, production_dir):
     print("Feedback weight:", args.feedback_weight)
 
     if not args.yes:
-        confirmation = input(
-            "\nPromote this candidate to production? [y/N]: "
-        )
+        confirmation = input("\nPromote this candidate to production? [y/N]: ")
         if confirmation.strip().lower() != "y":
             print("Promotion cancelled.")
             return 0
@@ -211,9 +203,7 @@ def rollback_model(args, production_dir):
     print("Target version:", args.version)
 
     if not args.yes:
-        confirmation = input(
-            "\nActivate this production version? [y/N]: "
-        )
+        confirmation = input("\nActivate this production version? [y/N]: ")
         if confirmation.strip().lower() != "y":
             print("Rollback cancelled.")
             return 0
@@ -234,21 +224,16 @@ def rollback_model(args, production_dir):
 
     return 0
 
+
 def show_monitoring_report():
     from bookloop.data.feedback import FeedbackStore
     from bookloop.data.monitoring import MonitoringStore
 
-    monitoring_store = MonitoringStore(
-        Path("artifacts/monitoring/monitoring.sqlite3")
-    )
-    feedback_store = FeedbackStore(
-        Path("artifacts/feedback/feedback.sqlite3")
-    )
+    monitoring_store = MonitoringStore(Path("artifacts/monitoring/monitoring.sqlite3"))
+    feedback_store = FeedbackStore(Path("artifacts/feedback/feedback.sqlite3"))
 
     try:
-        report = monitoring_store.get_monitoring_report(
-            feedback_store
-        )
+        report = monitoring_store.get_monitoring_report(feedback_store)
     except (OSError, ValueError) as exc:
         print(f"Monitoring report failed: {exc}")
         return 1
@@ -295,6 +280,7 @@ def main():
             return show_monitoring_report()
 
     return 1
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

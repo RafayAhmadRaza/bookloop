@@ -1,4 +1,3 @@
-
 import numpy as np
 import pandas as pd
 
@@ -84,10 +83,7 @@ def ranking_metrics(recommendations, relevant_map, book_ids, k=10):
         if not relevant:
             continue
 
-        ranked_book_ids = [
-            int(book_ids[i])
-            for i in ranked_book_indices[:k]
-        ]
+        ranked_book_ids = [int(book_ids[i]) for i in ranked_book_indices[:k]]
 
         hit_positions = [
             rank + 1
@@ -99,12 +95,7 @@ def ranking_metrics(recommendations, relevant_map, book_ids, k=10):
 
         precisions.append(hit_count / k)
         recalls.append(hit_count / len(relevant))
-        ndcgs.append(
-            sum(
-                1.0 / np.log2(position + 1)
-                for position in hit_positions
-            )
-        )
+        ndcgs.append(sum(1.0 / np.log2(position + 1) for position in hit_positions))
         hits.append(float(hit_count > 0))
 
     return {
@@ -112,7 +103,7 @@ def ranking_metrics(recommendations, relevant_map, book_ids, k=10):
         f"recall@{k}": float(np.mean(recalls)) if recalls else 0.0,
         f"ndcg@{k}": float(np.mean(ndcgs)) if ndcgs else 0.0,
         f"hit_rate@{k}": float(np.mean(hits)) if hits else 0.0,
-        "evaluated_users": int(len(precisions)),
+        "evaluated_users": len(precisions),
     }
 
 
@@ -137,18 +128,11 @@ def recommend_for_user(
         scores = content_scores.copy()
     elif model_name == "hybrid":
         cf_norm = cf_scores / (np.linalg.norm(cf_scores) + 1e-12)
-        content_norm = content_scores / (
-            np.linalg.norm(content_scores) + 1e-12
-        )
+        content_norm = content_scores / (np.linalg.norm(content_scores) + 1e-12)
 
-        scores = (
-            cf_weight * cf_norm
-            + content_weight * content_norm
-        )
+        scores = cf_weight * cf_norm + content_weight * content_norm
 
-        scores += (
-            popularity / (popularity.max() + 1e-12)
-        ) * 1e-7
+        scores += (popularity / (popularity.max() + 1e-12)) * 1e-7
     else:
         raise ValueError(model_name)
 
@@ -181,23 +165,15 @@ def evaluate_all_models(
     recommendations = {name: {} for name in model_names}
 
     for offset in range(0, len(eval_user_indices), batch_size):
-        batch_indices = eval_user_indices[
-            offset:offset + batch_size
-        ]
+        batch_indices = eval_user_indices[offset : offset + batch_size]
 
         batch_user_item = user_item[batch_indices]
 
-        cf_batch = (
-            batch_user_item @ item_similarity
-        ).tocsr()
+        cf_batch = (batch_user_item @ item_similarity).tocsr()
 
-        content_profiles = (
-            batch_user_item @ item_tfidf
-        ).tocsr()
+        content_profiles = (batch_user_item @ item_tfidf).tocsr()
 
-        content_batch = (
-            content_profiles @ item_tfidf.T
-        ).tocsr()
+        content_batch = (content_profiles @ item_tfidf.T).tocsr()
 
         for local_pos, user_idx in enumerate(batch_indices):
             cf_dense = row_to_dense(cf_batch, local_pos)
@@ -239,6 +215,7 @@ def evaluate_all_models(
 
     return recommendations, pd.DataFrame(metrics).T
 
+
 def recommend_with_cf_weight(
     user_idx,
     cf_scores,
@@ -253,30 +230,21 @@ def recommend_with_cf_weight(
     content_weight = 1.0 - cf_weight
 
     cf_norm = cf_scores / (np.linalg.norm(cf_scores) + 1e-12)
-    content_norm = content_scores / (
-        np.linalg.norm(content_scores) + 1e-12
-    )
+    content_norm = content_scores / (np.linalg.norm(content_scores) + 1e-12)
 
-    scores = (
-        (1.0 - feedback_weight)
-        * (cf_weight * cf_norm + content_weight * content_norm)
+    scores = (1.0 - feedback_weight) * (
+        cf_weight * cf_norm + content_weight * content_norm
     )
 
     if feedback_weight > 0:
         if feedback_scores is None:
-            raise ValueError(
-                "feedback_scores are required when feedback_weight > 0"
-            )
+            raise ValueError("feedback_scores are required when feedback_weight > 0")
 
-        feedback_norm = feedback_scores / (
-            np.linalg.norm(feedback_scores) + 1e-12
-        )
+        feedback_norm = feedback_scores / (np.linalg.norm(feedback_scores) + 1e-12)
 
         scores += feedback_weight * feedback_norm
 
-    scores += (
-        popularity / (popularity.max() + 1e-12)
-    ) * 1e-7
+    scores += (popularity / (popularity.max() + 1e-12)) * 1e-7
 
     scores[user_item.getrow(user_idx).indices] = -np.inf
 
@@ -287,6 +255,7 @@ def recommend_with_cf_weight(
         top = top[np.argsort(scores[top])[::-1]]
 
     return top[:k]
+
 
 def evaluate_weight_grid(
     weight_values,
@@ -311,9 +280,7 @@ def evaluate_weight_grid(
             raise ValueError("feedback_scores are required")
 
         if len(weight_values) != 1:
-            raise ValueError(
-                "feedback evaluation requires exactly one CF weight"
-            )
+            raise ValueError("feedback evaluation requires exactly one CF weight")
 
         feedback_scores = np.asarray(
             feedback_scores,
@@ -321,9 +288,7 @@ def evaluate_weight_grid(
         )
 
         if feedback_scores.shape != (len(book_ids),):
-            raise ValueError(
-                "feedback_scores must match the catalogue size"
-            )
+            raise ValueError("feedback_scores must match the catalogue size")
 
         if not np.isfinite(feedback_scores).all():
             raise ValueError("feedback_scores must be finite")
@@ -333,14 +298,12 @@ def evaluate_weight_grid(
         dtype=np.int32,
     )
 
-    recs_by_weight = {
-        float(weight): {} for weight in weight_values
-    }
+    recs_by_weight = {float(weight): {} for weight in weight_values}
 
     feedback_recommendations = {}
 
     for offset in range(0, len(user_indices), batch_size):
-        batch_indices = user_indices[offset:offset + batch_size]
+        batch_indices = user_indices[offset : offset + batch_size]
         batch_user_item = user_item[batch_indices]
 
         cf_batch = (batch_user_item @ item_similarity).tocsr()
@@ -365,23 +328,19 @@ def evaluate_weight_grid(
                     top_k,
                 )
 
-                recs_by_weight[float(weight)][user_id] = (
-                    baseline_recommendations
-                )
+                recs_by_weight[float(weight)][user_id] = baseline_recommendations
 
                 if feedback_weight > 0:
-                    feedback_recommendations[user_id] = (
-                        recommend_with_cf_weight(
-                            int(user_idx),
-                            cf_dense,
-                            content_dense,
-                            float(weight),
-                            user_item,
-                            popularity,
-                            top_k,
-                            feedback_scores=feedback_scores,
-                            feedback_weight=feedback_weight,
-                        )
+                    feedback_recommendations[user_id] = recommend_with_cf_weight(
+                        int(user_idx),
+                        cf_dense,
+                        content_dense,
+                        float(weight),
+                        user_item,
+                        popularity,
+                        top_k,
+                        feedback_scores=feedback_scores,
+                        feedback_weight=feedback_weight,
                     )
 
         print(
@@ -403,16 +362,13 @@ def evaluate_weight_grid(
         row["content_weight"] = 1.0 - weight
         rows.append(row)
 
-    results = (
-        pd.DataFrame(rows)
-        .set_index("cf_weight")
-        .sort_index()
-    )
+    results = pd.DataFrame(rows).set_index("cf_weight").sort_index()
 
     if feedback_weight > 0:
         return results, recs_by_weight, feedback_recommendations
 
     return results, recs_by_weight
+
 
 def prepare_test_evaluation_data(
     test_relevant,
@@ -430,10 +386,7 @@ def prepare_test_evaluation_data(
         dtype=np.int64,
     )
 
-    if (
-        evaluation_user_limit is not None
-        and len(test_user_ids) > evaluation_user_limit
-    ):
+    if evaluation_user_limit is not None and len(test_user_ids) > evaluation_user_limit:
         test_rng = np.random.default_rng(random_seed + 1)
         final_test_user_ids = np.sort(
             test_rng.choice(

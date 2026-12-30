@@ -2,7 +2,6 @@ import hashlib
 import json
 from pathlib import Path
 
-
 MANIFEST_FILENAME = "artifact_manifest.json"
 
 
@@ -26,9 +25,7 @@ def create_artifact_manifest(
     artifact_dir = Path(artifact_dir)
 
     if not artifact_dir.is_dir():
-        raise FileNotFoundError(
-            f"Artifact directory does not exist: {artifact_dir}"
-        )
+        raise FileNotFoundError(f"Artifact directory does not exist: {artifact_dir}")
 
     files = []
 
@@ -77,18 +74,12 @@ def verify_artifact_manifest(
     manifest_path = artifact_dir / MANIFEST_FILENAME
 
     if not artifact_dir.is_dir():
-        raise FileNotFoundError(
-            f"Artifact directory does not exist: {artifact_dir}"
-        )
+        raise FileNotFoundError(f"Artifact directory does not exist: {artifact_dir}")
 
     if not manifest_path.is_file():
-        raise FileNotFoundError(
-            f"Artifact manifest does not exist: {manifest_path}"
-        )
+        raise FileNotFoundError(f"Artifact manifest does not exist: {manifest_path}")
 
-    manifest = json.loads(
-        manifest_path.read_text(encoding="utf-8")
-    )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     if manifest.get("algorithm") != "sha256":
         raise ValueError("Unsupported manifest hash algorithm.")
@@ -114,9 +105,7 @@ def verify_artifact_manifest(
             raise ValueError("Manifest cannot include itself.")
 
         if relative_name in expected_paths:
-            raise ValueError(
-                f"Manifest contains duplicate file entry: {relative_name}"
-            )
+            raise ValueError(f"Manifest contains duplicate file entry: {relative_name}")
 
         expected_paths.add(relative_name)
         file_path = artifact_dir / relative_path
@@ -128,31 +117,23 @@ def verify_artifact_manifest(
         actual_size = file_path.stat().st_size
         actual_hash = _sha256_file(file_path)
 
-        if (
-            actual_size != entry["size_bytes"]
-            or actual_hash != entry["sha256"]
-        ):
+        if actual_size != entry["size_bytes"] or actual_hash != entry["sha256"]:
             corrupted_files.append(relative_name)
 
     actual_paths = {
         path.relative_to(artifact_dir).as_posix()
         for path in artifact_dir.rglob("*")
         if path.is_file()
-        and path.relative_to(artifact_dir).as_posix()
-        != MANIFEST_FILENAME
+        and path.relative_to(artifact_dir).as_posix() != MANIFEST_FILENAME
     }
 
     unexpected_files = sorted(actual_paths - expected_paths)
 
     return {
-        "valid": not (
-            missing_files or corrupted_files or unexpected_files
-        ),
+        "valid": not (missing_files or corrupted_files or unexpected_files),
         "expected_file_count": len(expected_paths),
         "verified_file_count": (
-            len(expected_paths)
-            - len(missing_files)
-            - len(corrupted_files)
+            len(expected_paths) - len(missing_files) - len(corrupted_files)
         ),
         "missing_files": sorted(missing_files),
         "corrupted_files": sorted(corrupted_files),

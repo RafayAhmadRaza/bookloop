@@ -1,4 +1,3 @@
-
 PREFERENCE_TYPES = {
     "like": 1,
     "dislike": -1,
@@ -29,10 +28,7 @@ def assess_feedback_eligibility(
         )
     ]
 
-    positive_count = sum(
-        event["feedback_type"] == "like"
-        for event in eligible_events
-    )
+    positive_count = sum(event["feedback_type"] == "like" for event in eligible_events)
 
     negative_count = sum(
         event["feedback_type"] in {"dislike", "not_interested"}

@@ -1,4 +1,3 @@
-
 import pytest
 
 from bookloop.training.feedback_eligibility import (
@@ -11,28 +10,36 @@ def feedback_events():
     events = []
 
     for i in range(30):
-        events.append({
-            "event_id": f"like-{i}",
-            "feedback_type": "like",
-        })
+        events.append(
+            {
+                "event_id": f"like-{i}",
+                "feedback_type": "like",
+            }
+        )
 
     for i in range(25):
-        events.append({
-            "event_id": f"dislike-{i}",
-            "feedback_type": "dislike",
-        })
+        events.append(
+            {
+                "event_id": f"dislike-{i}",
+                "feedback_type": "dislike",
+            }
+        )
 
     for i in range(10):
-        events.append({
-            "event_id": f"not-interested-{i}",
-            "feedback_type": "not_interested",
-        })
+        events.append(
+            {
+                "event_id": f"not-interested-{i}",
+                "feedback_type": "not_interested",
+            }
+        )
 
     for i in range(20):
-        events.append({
-            "event_id": f"read-{i}",
-            "feedback_type": "read",
-        })
+        events.append(
+            {
+                "event_id": f"read-{i}",
+                "feedback_type": "read",
+            }
+        )
 
     return events
 
@@ -62,15 +69,11 @@ def test_read_events_do_not_count_toward_eligibility(feedback_events):
 
     assert result["eligible"] is False
     assert result["total_feedback"] == 65
-    assert result["reasons"] == [
-        "Insufficient new feedback events."
-    ]
+    assert result["reasons"] == ["Insufficient new feedback events."]
 
 
 def test_processed_events_are_excluded(feedback_events):
-    processed = {
-        f"like-{i}" for i in range(20)
-    }
+    processed = {f"like-{i}" for i in range(20)}
 
     result = assess_feedback_eligibility(
         feedback_events,

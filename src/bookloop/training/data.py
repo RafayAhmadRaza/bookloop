@@ -1,4 +1,3 @@
-
 from pathlib import Path
 
 import pandas as pd
@@ -14,9 +13,9 @@ def prepare_hybrid_splits(
     ratings = pd.read_parquet(ratings_path)
 
     positive = ratings.loc[ratings["rating"] >= 4].copy()
-    positive = positive.drop_duplicates(
-        subset=["user_id", "book_id"]
-    ).reset_index(drop=True)
+    positive = positive.drop_duplicates(subset=["user_id", "book_id"]).reset_index(
+        drop=True
+    )
 
     hybrid_train_parts = []
     hybrid_test_parts = []
@@ -35,12 +34,8 @@ def prepare_hybrid_splits(
         hybrid_train_parts.append(train)
         hybrid_test_parts.append(test)
 
-    hybrid_train = pd.concat(
-        hybrid_train_parts, ignore_index=True
-    )
-    hybrid_test = pd.concat(
-        hybrid_test_parts, ignore_index=True
-    )
+    hybrid_train = pd.concat(hybrid_train_parts, ignore_index=True)
+    hybrid_test = pd.concat(hybrid_test_parts, ignore_index=True)
 
     tuning_train_parts = []
     validation_parts = []
@@ -60,36 +55,22 @@ def prepare_hybrid_splits(
         else:
             tuning_train_parts.append(group)
 
-    tuning_train = pd.concat(
-        tuning_train_parts, ignore_index=True
-    )
-    validation = pd.concat(
-        validation_parts, ignore_index=True
-    )
+    tuning_train = pd.concat(tuning_train_parts, ignore_index=True)
+    validation = pd.concat(validation_parts, ignore_index=True)
 
     user_ids = sorted(tuning_train["user_id"].unique())
     book_ids = sorted(tuning_train["book_id"].unique())
 
-    user_to_idx = {
-        user_id: idx for idx, user_id in enumerate(user_ids)
-    }
-    book_to_idx = {
-        book_id: idx for idx, book_id in enumerate(book_ids)
-    }
+    user_to_idx = {user_id: idx for idx, user_id in enumerate(user_ids)}
+    book_to_idx = {book_id: idx for idx, book_id in enumerate(book_ids)}
 
-    tuning_train["user_idx"] = (
-        tuning_train["user_id"].map(user_to_idx).astype("int32")
-    )
-    tuning_train["book_idx"] = (
-        tuning_train["book_id"].map(book_to_idx).astype("int32")
-    )
+    tuning_train["user_idx"] = tuning_train["user_id"].map(user_to_idx).astype("int32")
+    tuning_train["book_idx"] = tuning_train["book_id"].map(book_to_idx).astype("int32")
 
     validation["user_idx"] = validation["user_id"].map(user_to_idx)
     validation["book_idx"] = validation["book_id"].map(book_to_idx)
 
-    validation = validation.dropna(
-        subset=["user_idx", "book_idx"]
-    ).copy()
+    validation = validation.dropna(subset=["user_idx", "book_idx"]).copy()
 
     validation["user_idx"] = validation["user_idx"].astype("int32")
     validation["book_idx"] = validation["book_idx"].astype("int32")

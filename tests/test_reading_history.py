@@ -1,4 +1,3 @@
-
 import pytest
 
 from bookloop.data.reading_history import ReadingHistoryStore
@@ -6,9 +5,7 @@ from bookloop.data.reading_history import ReadingHistoryStore
 
 @pytest.fixture
 def store(tmp_path):
-    return ReadingHistoryStore(
-        tmp_path / "reading_history.sqlite3"
-    )
+    return ReadingHistoryStore(tmp_path / "reading_history.sqlite3")
 
 
 def test_add_reading_history_entry(store):
@@ -69,9 +66,7 @@ def test_get_history_filters_by_status(store):
     store.add_or_update(1, "book-2", "currently_reading")
 
     assert len(store.get_history(1, status="read")) == 1
-    assert len(
-        store.get_history(1, status="currently_reading")
-    ) == 1
+    assert len(store.get_history(1, status="currently_reading")) == 1
 
 
 def test_get_read_book_ids(store):
@@ -110,6 +105,7 @@ def test_add_or_update_rejects_invalid_values(
 def test_get_history_rejects_invalid_status(store):
     with pytest.raises(ValueError):
         store.get_history(1, status="invalid")
+
 
 def test_get_excluded_book_ids(store):
     store.add_or_update(1, "book-1", "read")
