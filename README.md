@@ -154,20 +154,25 @@ Previously interacted-with books and books in the user's independent reading his
 Users without an existing interaction history can receive recommendations by selecting content preferences.
 
 BookLoop maps questionnaire preference categories to available content features and constructs a preference vector. Books are ranked using their TF-IDF similarity to that vector.
-
 ### 3. StoryGraph integration
 
-BookLoop supports importing StoryGraph reading exports.
+BookLoop supports importing StoryGraph reading exports and generating recommendations from individual users' reading preferences.
 
 The integration:
 
-- Matches imported book records against the Goodbooks catalogue.
-- Builds a user-specific profile from matched records.
-- Generates recommendations using the content-based recommender.
+- Matches imported books against the shared Goodbooks catalogue using ISBN, title, and author information.
+- Preserves matched, ambiguous, and unmatched records.
+- Maintains persistent, user-specific StoryGraph imports in SQLite.
+- Builds personalized profiles using available Goodbooks content features and title/author text features.
+- Uses unmatched and ambiguous books from a user's To-Read list as private recommendation candidates.
+- Supports preference signals from StoryGraph ratings and user-specific recommendation feedback.
+- Generates recommendations from both shared Goodbooks books and eligible private StoryGraph books.
+- Uses stable private book identifiers so feedback remains associated with books even when CSV row ordering changes.
 - Supports direct CSV uploads through the API.
 
-StoryGraph uploads are processed separately from the shared recommendation feedback workflow. Private reading data is not automatically pooled into shared training datasets.
+Private StoryGraph books are not automatically added to the shared catalogue or shared training datasets. Each user's imported catalogue and preference profile remain logically isolated.
 
+Title/author-based representations provide a fallback for books without shared catalogue features. Their recommendations are consequently more limited than recommendations based on richer metadata.
 ## Feedback collection and learning
 
 BookLoop records feedback against recommendation batches.
