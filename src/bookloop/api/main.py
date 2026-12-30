@@ -179,7 +179,7 @@ class ReadingHistoryRequest(BaseModel):
     finished_at: str | None = None
 
 
-@app.get("/")
+@app.get("/root")
 def root():
     return {
         "name": "BookLoop API",
@@ -569,6 +569,23 @@ async def upload_storygraph_recommendations(
         )
         results = profile.recommend(top_n=top_n)
 
+        results = profile.recommend(top_n=top_n)
+
+        batch = None
+
+        if not results.empty:
+            batch = feedback_store.create_recommendation_batch(
+                book_ids=results["book_id"].astype(str).tolist(),
+                source="storygraph",
+                model_version="storygraph-v1+feedback",
+                user_id=user_id,
+            )
+
+        stored_count = store.replace_user_import(
+            user_id=user_id,
+            mapping=mapping,
+            )
+
         stored_count = store.replace_user_import(
             user_id=user_id,
             mapping=mapping,
@@ -609,6 +626,9 @@ async def upload_storygraph_recommendations(
             "recommendations": results.astype(object)
             .where(results.notna(), None)
             .to_dict(orient="records"),
+            "recommendation_id": (
+            batch["recommendation_id"] if batch else None
+        ),
         }
 
     except HTTPException:

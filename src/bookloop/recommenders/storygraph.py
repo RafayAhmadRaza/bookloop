@@ -440,6 +440,7 @@ class StoryGraphProfile:
         )
 
         self.text_item_matrix = self.text_vectorizer.transform(catalogue_documents)
+        signal_vectors = self.text_vectorizer.transform(signal_documents)
 
         if private_documents:
             self.private_text_matrix = self.text_vectorizer.transform(private_documents)
@@ -450,7 +451,6 @@ class StoryGraphProfile:
                 (0, len(self.text_vectorizer.get_feature_names_out())),
                 dtype=np.float32,
             )
-            signal_vectors = self.text_vectorizer.transform(signal_documents)
 
         positive_count = len(self.positive_text_signals)
 
